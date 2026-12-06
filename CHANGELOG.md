@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.1
+
+- **The action bind survives world changes.** It no longer stops working after leaving a world while the
+  module was enabled, and it no longer runs twice per tick in that case.
+- **The shot is solved after the tick's movement.** Landings and jump starts change the movement the arrow
+  inherits, so solving before the movement packet missed those ticks; they now hit.
+- **Steeper shots are solved.** The pitch search reaches 85 degrees instead of 60, so shots that need to
+  drop (a fast fall, a cart above the eyes) are no longer missed.
+- The arrow is aimed at the middle of the cart's hitbox, the same point the line-of-sight and fire checks
+  use, instead of a point above it.
+
 ## 1.2.0
 
 - **The bind is an action bind.** `action-bind` (G for Insta Cart, H for Crossbow Cart) runs the cart sequence
