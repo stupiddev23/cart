@@ -11,12 +11,9 @@ import net.minecraft.world.phys.Vec3;
  * @param railPos the block position of the rail (and therefore of the minecart entity)
  */
 public record CartSpot(BlockPos railPos) {
-    /**
-     * Where the arrow should land. A minecart on a flat rail occupies {@code y + 0.0625} to {@code y + 0.7625},
-     * and on a sloped rail it is half a block higher, so aiming at {@code y + 0.65} lands inside both.
-     */
+    /** Where the arrow should land: the middle of the minecart's hitbox, which {@link #cartBox()} returns. */
     public Vec3 aimPoint() {
-        return new Vec3(railPos.getX() + 0.5, railPos.getY() + 0.65, railPos.getZ() + 0.5);
+        return cartBox().getCenter();
     }
 
     /** The minecart's hitbox on a flat rail: 0.98 wide and 0.7 tall, 0.0625 above the rail block. */

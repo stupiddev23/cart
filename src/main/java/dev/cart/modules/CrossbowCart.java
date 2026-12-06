@@ -2,8 +2,6 @@ package dev.cart.modules;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.cart.CartAddon;
-import meteordevelopment.meteorclient.events.world.TickEvent;
-import meteordevelopment.orbit.EventHandler;
 
 public class CrossbowCart extends CartModule {
     public CrossbowCart() {
@@ -14,10 +12,5 @@ public class CrossbowCart extends CartModule {
             false,
             InputConstants.KEY_H
         );
-    }
-
-    @EventHandler
-    private void onTick(TickEvent.Pre event) {
-        tick();
     }
 }

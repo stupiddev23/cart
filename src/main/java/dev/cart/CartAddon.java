@@ -1,8 +1,10 @@
 package dev.cart;
 
 import com.mojang.logging.LogUtils;
+import dev.cart.modules.CartKeys;
 import dev.cart.modules.CrossbowCart;
 import dev.cart.modules.InstaCart;
+import meteordevelopment.meteorclient.MeteorClient;
 import meteordevelopment.meteorclient.addons.GithubRepo;
 import meteordevelopment.meteorclient.addons.MeteorAddon;
 import meteordevelopment.meteorclient.systems.modules.Category;
@@ -19,8 +21,14 @@ public class CartAddon extends MeteorAddon {
     public void onInitialize() {
         LOG.info("Initializing Cart");
 
-        Modules.get().add(new InstaCart());
-        Modules.get().add(new CrossbowCart());
+        InstaCart insta = new InstaCart();
+        CrossbowCart crossbow = new CrossbowCart();
+
+        Modules.get().add(insta);
+        Modules.get().add(crossbow);
+
+        // The action bind has to work while the modules are off, and modules only listen while active.
+        MeteorClient.EVENT_BUS.subscribe(new CartKeys(insta, crossbow));
     }
 
     @Override

@@ -52,7 +52,7 @@ public final class CartAim {
 
         Shot best = null;
 
-        for (double pitch = -60.0; pitch <= 60.0; pitch += COARSE_STEP) {
+        for (double pitch = -85.0; pitch <= 85.0; pitch += COARSE_STEP) {
             Shot shot = test(from, aimPoint, cartBox, speed, motion, yaw, pitch);
             if (shot != null && isBetter(shot, best)) best = shot;
         }

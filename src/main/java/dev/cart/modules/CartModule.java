@@ -8,10 +8,6 @@ import dev.cart.utils.CartPlacer;
 import dev.cart.utils.CartSpot;
 import dev.cart.utils.CartSpotFinder;
 import dev.cart.utils.TargetMode;
-import meteordevelopment.meteorclient.MeteorClient;
-import meteordevelopment.meteorclient.events.meteor.KeyInputEvent;
-import meteordevelopment.meteorclient.events.meteor.MouseClickEvent;
-import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
 import meteordevelopment.meteorclient.settings.EnumSetting;
@@ -28,10 +24,11 @@ import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.meteorclient.utils.misc.Keybind;
-import meteordevelopment.meteorclient.utils.misc.input.KeyAction;
-import meteordevelopment.orbit.EventHandler;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -175,10 +172,6 @@ public abstract class CartModule extends Module {
             .build()
         );
 
-        // The action has to start and tick while the module is off, so this listens all the time instead of
-        // only while it is active.
-        autoSubscribe = false;
-        MeteorClient.EVENT_BUS.subscribe(this);
     }
 
     @Override
@@ -202,23 +195,21 @@ public abstract class CartModule extends Module {
         cleanup();
     }
 
-    @EventHandler
-    private void onActionKey(KeyInputEvent event) {
-        if (event.action != KeyAction.Press || !canRunAction()) return;
-        if (actionBind.get().matches(event.input)) begin();
+    /** Called by {@link CartKeys} when a key is pressed, so the action also works with the module off. */
+    void onActionKey(KeyEvent input) {
+        if (canRunAction() && actionBind.get().matches(input)) begin();
     }
 
-    @EventHandler
-    private void onActionClick(MouseClickEvent event) {
-        if (event.action != KeyAction.Press || !canRunAction()) return;
-        if (actionBind.get().matches(event.input)) begin();
+    /** Called by {@link CartKeys} when a mouse button is pressed. */
+    void onActionClick(MouseButtonInfo input) {
+        if (canRunAction() && actionBind.get().matches(input)) begin();
     }
 
     private boolean canRunAction() {
         return mc.player != null && mc.gui.screen() == null;
     }
 
-    /** Called from the subclass' {@link TickEvent.Pre} handler. */
+    /** Called by {@link CartKeys} every tick, whether or not the module is enabled. */
     protected void tick() {
         if (!Utils.canUpdate() || mc.player == null || mc.level == null) {
             if (stage != Stage.IDLE) cleanup();
@@ -304,6 +295,10 @@ public abstract class CartModule extends Module {
         CartAim.Aim aim = aimAt(spot, CartAim.BOW_SPEED);
 
         Runnable action = () -> {
+            // The queued rotation was solved from the previous tick's movement. A landing or a jump start
+            // changes the movement the server puts on the arrow, so solve again here and send this one.
+            rotateNow(aimAt(spot, CartAim.BOW_SPEED));
+
             releaseBow();
 
             // Same tick as the release: the cart has to exist before the arrow's first movement tick.
@@ -484,6 +479,9 @@ public abstract class CartModule extends Module {
         CartAim.Aim aim = aimAt(spot, CartAim.CROSSBOW_SPEED);
 
         Runnable shot = () -> {
+            // Same reason as the bow: the movement after the rotation can change on a landing or a jump.
+            rotateNow(aimAt(spot, CartAim.CROSSBOW_SPEED));
+
             if (!CartPlacer.useItem(crossbow, swapBack.get())) return;
 
             if (swapBack.get()) InvUtils.swapBack();
@@ -663,6 +661,11 @@ public abstract class CartModule extends Module {
         if (isActive()) toggle();
     }
 
+    /** Called by {@link CartKeys} when the world is left, so nothing stays released or swapped. */
+    void cancel() {
+        cleanup();
+    }
+
     /** A run that starts from the action bind, or from the module being turned on. */
     private void begin() {
         cleanup();
@@ -699,6 +702,23 @@ public abstract class CartModule extends Module {
             loadout.restore();
             loadout = null;
         }
+    }
+
+    /**
+     * Sends the solved look direction now, after this tick's movement packet. Meteor's rotation API sends
+     * its rotation before the movement, so on a landing or a jump start the server would otherwise shoot
+     * along an aim solved from the previous tick's movement.
+     */
+    private void rotateNow(CartAim.Aim aim) {
+        if (!rotate.get()) return;
+
+        float yaw = (float) aim.yaw();
+        float pitch = (float) aim.pitch();
+
+        mc.player.setYRot(yaw);
+        mc.player.setXRot(pitch);
+
+        mc.getConnection().send(new ServerboundMovePlayerPacket.Rot(yaw, pitch, mc.player.onGround(), mc.player.horizontalCollision));
     }
 
     /** Solves the shot for the cart, taking the movement the arrow inherits from us into account. */
