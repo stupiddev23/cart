@@ -1,10 +1,15 @@
 # Changelog
 
+## 1.3.7
+
+- **The sight-ray budget cannot hide the only visible spot.** If none of the best eight ranked cells is in
+  sight, the rest are checked the old way, so a pick behaves as before in the rare blocked case.
+
 ## 1.3.6
 
 - **The spot pick only raycasts the spots it is likely to use.** Cells are ranked first and the sight ray runs
   for the best eight instead of every cell, so a pick does at most eight level clips instead of dozens.
-- The solver speedup is quoted as measured (6.7-8x) instead of "about eight".
+- The solver speedup is quoted as measured (6.5-8x) instead of "about eight".
 
 ## 1.3.5
 
