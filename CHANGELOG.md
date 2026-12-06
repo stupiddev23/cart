@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+- **Meteor's Reach extends the cart range.** While Reach is on, its `extra-block-reach` is added to
+  `place-range`, so a spot the server accepts is no longer refused as out of reach.
+- **The fire is placed on the arrow's real path.** The crossbow flame used to be worked out from the straight
+  line to the cart; the arrow drops below that line over its flight, so at an angle the flame sat in a
+  different cell, the arrow flew under it and the cart did not ignite. The cell now follows the simulated
+  trajectory.
+- **The shot uses the movement the server actually sends.** The inherited movement is read as the position
+  change of the tick the arrow is released in rather than the client velocity, which differs on a landing, a
+  jump or a step up.
+
 ## 1.2.2
 
 - **The action bind works immediately after joining a world or respawning.** A press in the first second used
