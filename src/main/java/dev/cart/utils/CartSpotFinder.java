@@ -29,6 +29,9 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
 public final class CartSpotFinder {
     private static final int SEARCH_RADIUS = 2;
 
+    /** The sight ray is the expensive check, so only the best few ranked spots get one. */
+    private static final int MAX_SIGHT_CHECKS = 8;
+
     private CartSpotFinder() {
     }
 
@@ -82,7 +85,7 @@ public final class CartSpotFinder {
                     double enemyDistance = center.distanceTo(targetCenter);
                     if (enemyDistance > cartDistance) continue;
 
-                    if (!isValid(railPos, placeRange, selfDistance, nearby)) continue;
+                    if (!isPlaceable(railPos, placeRange, selfDistance, nearby)) continue;
 
                     // Prefer a cart whose arrow line does not pass through a player or mob, then the one
                     // closest to the target, then the one closest to us.
@@ -94,14 +97,24 @@ public final class CartSpotFinder {
 
         candidates.sort(Comparator.comparingDouble(Candidate::score));
 
+        // The sight ray is the expensive check, so it runs for the best ranked spots only, not every cell.
+        List<Candidate> visible = new ArrayList<>();
+
+        for (Candidate candidate : candidates) {
+            if (visible.size() >= MAX_SIGHT_CHECKS) break;
+            if (hasLineOfSight(eye, candidate.spot())) visible.add(candidate);
+        }
+
+        if (visible.isEmpty()) return null;
+
         // A clear straight line says little about the arc the arrow actually flies, so the closest few
         // spots are checked against the trajectory before one is picked.
-        for (int i = 0; i < Math.min(3, candidates.size()); i++) {
-            CartSpot candidate = candidates.get(i).spot();
+        for (int i = 0; i < Math.min(3, visible.size()); i++) {
+            CartSpot candidate = visible.get(i).spot();
             if (hasClearPath(eye, candidate, speed, Vec3.ZERO, nearby)) return candidate;
         }
 
-        return candidates.isEmpty() ? null : candidates.get(0).spot();
+        return visible.get(0).spot();
     }
 
     private record Candidate(CartSpot spot, double score) {
@@ -116,6 +129,15 @@ public final class CartSpotFinder {
      * @param nearby entities the caller already fetched, or null to ask the level
      */
     private static boolean isValid(BlockPos railPos, double placeRange, double selfDistance, List<Entity> nearby) {
+        if (mc.level == null || mc.player == null) return false;
+        if (!isPlaceable(railPos, placeRange, selfDistance, nearby)) return false;
+
+        // The ray is the most expensive check, so it goes last.
+        return hasLineOfSight(mc.player.getEyePosition(), new CartSpot(railPos));
+    }
+
+    /** Everything a valid spot needs except the sight ray. */
+    private static boolean isPlaceable(BlockPos railPos, double placeRange, double selfDistance, List<Entity> nearby) {
         if (mc.level == null || mc.player == null) return false;
 
         Vec3 eye = mc.player.getEyePosition();
@@ -146,8 +168,7 @@ public final class CartSpotFinder {
             return false;
         }
 
-        // The ray is the most expensive check, so it goes last.
-        return hasLineOfSight(eye, new CartSpot(railPos));
+        return true;
     }
 
     /** The level's unobstructed test, against an entity list the caller already has. */
