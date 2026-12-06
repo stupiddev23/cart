@@ -72,7 +72,7 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 | `action-bind` | G / H | Runs the cart sequence immediately, without turning the module on |
 | `rotate` | on | Server-side rotate towards the spot and the shot |
 | `swap-back` | on | Restore your selected hotbar slot after each item use (stacks moved in from your inventory are always put back when the run ends) |
-| `place-range` | 4.5 | Max distance from your eyes to the rail cell, measured to the block rather than its centre; never more than vanilla lets you place within (your block reach plus one block), so Meteor's **Reach** extends it |
+| `place-range` | 4.5 | Max distance from your eyes to the rail cell, measured to the block rather than its centre; never less than your placement reach (your block reach plus one block), so Meteor's **Reach** extends it past this value |
 | `target` | Enemy | `Enemy` = next to the closest player, or your crosshair when nobody is near; `Look` = always the block you aim at |
 | `enemy-range` | 6.0 | How far to search for a player |
 | `cart-distance` | 2.0 | Max distance between the cart and the target |

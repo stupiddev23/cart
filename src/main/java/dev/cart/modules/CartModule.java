@@ -297,12 +297,14 @@ public abstract class CartModule extends Module {
 
         spot = fresh;
 
-        CartAim.Aim aim = aimAt(spot, CartAim.BOW_SPEED, shotMotion(false));
+        // The callback runs later in the tick, so the run's spot is captured rather than read from the field.
+        CartSpot target = spot;
+        CartAim.Aim aim = aimAt(target, CartAim.BOW_SPEED, shotMotion(false));
 
         Runnable action = () -> {
             // The queued rotation was solved from the previous tick's movement. A landing or a jump start
             // changes the movement the server puts on the arrow, so solve again here and send this one.
-            rotateNow(aimAt(spot, CartAim.BOW_SPEED, shotMotion(true)));
+            rotateNow(aimAt(target, CartAim.BOW_SPEED, releaseMotion()));
 
             releaseBow();
 
@@ -492,7 +494,7 @@ public abstract class CartModule extends Module {
 
         Runnable shot = () -> {
             // Same reason as the bow: the movement after the rotation can change on a landing or a jump.
-            Vec3 motion = shotMotion(true);
+            Vec3 motion = releaseMotion();
             CartAim.Aim fresh = aimAt(target, CartAim.CROSSBOW_SPEED, motion);
 
             // The flame was lit from the movement of the tick before. If the arc moved off it, light the
@@ -776,6 +778,14 @@ public abstract class CartModule extends Module {
         if (mc.player.onGround()) motion = new Vec3(motion.x, 0, motion.z);
 
         return motion;
+    }
+
+    /**
+     * The movement to solve the release with: the tick's position delta once the movement packet is out,
+     * the velocity before it. With {@code rotate} off the release runs before the movement.
+     */
+    private Vec3 releaseMotion() {
+        return rotate.get() ? shotMotion(true) : shotMotion(false);
     }
 
     /** Solves the shot for the cart, taking the movement the arrow inherits from us into account. */
