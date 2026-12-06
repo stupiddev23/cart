@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.5
+
+- **The aim solver is about eight times faster.** It starts its search around the straight-line pitch and only
+  widens when that finds nothing, and refines pitch and yaw separately instead of scanning the whole pitch
+  range and a full yaw-by-pitch grid: 14 µs a solve instead of 109 µs on a 120-shot mix, with the same hits.
+- **The spot search asks the level for entities once per pick instead of once per cell**, skips cells that are
+  too far from the target before any block lookup, checks reach before blocks, and checks line of sight last.
+- **Idle ticks do nothing.** A module that is not running returns before reading the player position.
+
 ## 1.3.4
 
 - **Crossbow Cart works with `rotate` off.** The flame check read the movement of the release tick, which
