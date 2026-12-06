@@ -32,6 +32,13 @@ public final class CartAim {
     private static final double FINE_RANGE = 0.75;
     private static final double FINE_STEP = 0.05;
 
+    /**
+     * Pitch offsets around the straight-line pitch that are searched, widening only when the narrower one
+     * finds nothing. The ballistic solution is within a few degrees of the straight line for ordinary shots;
+     * a fast fall needs a wider window and only an extreme angle needs the whole range.
+     */
+    private static final double[] SEARCH_WINDOWS = {12.0, 30.0, 85.0};
+
     private CartAim() {
     }
 
@@ -58,26 +65,65 @@ public final class CartAim {
         double flight = Math.max(1.0, Math.ceil(from.distanceTo(aimPoint) / speed));
         double yaw = yawTo(from, aimPoint.subtract(motion.scale(flight)));
 
+        double flat = flatPitch(from, aimPoint);
         Shot best = null;
 
-        for (double pitch = -85.0; pitch <= 85.0; pitch += COARSE_STEP) {
+        for (double window : SEARCH_WINDOWS) {
+            best = scan(from, aimPoint, cartBox, speed, motion, yaw, flat, window);
+            if (best != null) break;
+        }
+
+        if (best == null) return new Aim(yaw, flat);
+
+        return refine(from, aimPoint, cartBox, speed, motion, best);
+    }
+
+    /** Coarse scan around the straight-line pitch; the earliest centred hit wins. */
+    private static Shot scan(Vec3 from, Vec3 aimPoint, AABB cartBox, double speed, Vec3 motion, double yaw, double flat, double window) {
+        Shot best = null;
+
+        for (double offset = -window; offset <= window; offset += COARSE_STEP) {
+            double pitch = flat + offset;
+            if (pitch < -89.5 || pitch > 89.5) continue;
+
             Shot shot = test(from, aimPoint, cartBox, speed, motion, yaw, pitch);
             if (shot != null && isBetter(shot, best)) best = shot;
         }
 
-        if (best == null) return new Aim(yaw, flatPitch(from, aimPoint));
+        return best;
+    }
 
-        // Refine around the winner so the arrow goes through the middle of the cart rather than its edge.
-        Shot refined = best;
+    /**
+     * Refines the winner in pitch, then in yaw, then in a small square, so the arrow goes through the middle
+     * of the cart. Pitch and yaw tune almost independently at these ranges, which is why the old full grid
+     * of yaw and pitch offsets is not needed.
+     */
+    private static Aim refine(Vec3 from, Vec3 aimPoint, AABB cartBox, double speed, Vec3 motion, Shot best) {
+        Shot shot = best;
 
-        for (double yawOffset = -FINE_RANGE; yawOffset <= FINE_RANGE; yawOffset += FINE_STEP) {
-            for (double pitchOffset = -FINE_RANGE; pitchOffset <= FINE_RANGE; pitchOffset += FINE_STEP) {
-                Shot shot = test(from, aimPoint, cartBox, speed, motion, best.yaw() + yawOffset, best.pitch() + pitchOffset);
-                if (shot != null && shot.missSq() < refined.missSq()) refined = shot;
+        for (double offset = -FINE_RANGE; offset <= FINE_RANGE; offset += FINE_STEP) {
+            Shot candidate = test(from, aimPoint, cartBox, speed, motion, best.yaw(), best.pitch() + offset);
+            if (candidate != null && candidate.missSq() < shot.missSq()) shot = candidate;
+        }
+
+        double pitch = shot.pitch();
+
+        for (double offset = -FINE_RANGE; offset <= FINE_RANGE; offset += FINE_STEP) {
+            Shot candidate = test(from, aimPoint, cartBox, speed, motion, best.yaw() + offset, pitch);
+            if (candidate != null && candidate.missSq() < shot.missSq()) shot = candidate;
+        }
+
+        Shot anchor = shot;
+        Shot centre = shot;
+
+        for (double yawOffset = -0.1; yawOffset <= 0.1; yawOffset += 0.05) {
+            for (double pitchOffset = -0.1; pitchOffset <= 0.1; pitchOffset += 0.05) {
+                Shot candidate = test(from, aimPoint, cartBox, speed, motion, anchor.yaw() + yawOffset, anchor.pitch() + pitchOffset);
+                if (candidate != null && candidate.missSq() < centre.missSq()) centre = candidate;
             }
         }
 
-        return new Aim(refined.yaw(), refined.pitch());
+        return new Aim(centre.yaw(), centre.pitch());
     }
 
     /**

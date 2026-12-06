@@ -65,22 +65,28 @@ public final class CartSpotFinder {
         Vec3 targetCenter = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.5, target.getZ());
         Vec3 eye = mc.player.getEyePosition();
 
+        // One entity query for the whole search. The checks below used to ask the level again for every
+        // candidate cell, which is the expensive part of picking a spot.
+        List<Entity> nearby = mc.level.getEntities((Entity) null, new AABB(eye, targetCenter).inflate(cartDistance + SEARCH_RADIUS + 2.0));
+
         List<Candidate> candidates = new ArrayList<>();
 
         for (int dy = -1; dy <= 1; dy++) {
             for (int dx = -SEARCH_RADIUS; dx <= SEARCH_RADIUS; dx++) {
                 for (int dz = -SEARCH_RADIUS; dz <= SEARCH_RADIUS; dz++) {
                     BlockPos railPos = feet.offset(dx, dy, dz);
-                    if (!isValid(railPos, placeRange, selfDistance)) continue;
-
                     CartSpot candidate = new CartSpot(railPos);
+
+                    // The cheapest rejection first: a cell too far from the target is never the spot.
                     Vec3 center = candidate.aimPoint();
                     double enemyDistance = center.distanceTo(targetCenter);
                     if (enemyDistance > cartDistance) continue;
 
+                    if (!isValid(railPos, placeRange, selfDistance, nearby)) continue;
+
                     // Prefer a cart whose arrow line does not pass through a player or mob, then the one
                     // closest to the target, then the one closest to us.
-                    double score = (hasClearShot(eye, candidate) ? 0 : 100) + enemyDistance + center.distanceTo(eye) * 0.1;
+                    double score = (hasClearShot(eye, candidate, nearby) ? 0 : 100) + enemyDistance + center.distanceTo(eye) * 0.1;
                     candidates.add(new Candidate(candidate, score));
                 }
             }
@@ -92,7 +98,7 @@ public final class CartSpotFinder {
         // spots are checked against the trajectory before one is picked.
         for (int i = 0; i < Math.min(3, candidates.size()); i++) {
             CartSpot candidate = candidates.get(i).spot();
-            if (hasClearPath(eye, candidate, speed, Vec3.ZERO)) return candidate;
+            if (hasClearPath(eye, candidate, speed, Vec3.ZERO, nearby)) return candidate;
         }
 
         return candidates.isEmpty() ? null : candidates.get(0).spot();
@@ -103,7 +109,26 @@ public final class CartSpotFinder {
 
     /** Whether a rail and the minecart on it can be placed in this cell. */
     public static boolean isValid(BlockPos railPos, double placeRange, double selfDistance) {
+        return isValid(railPos, placeRange, selfDistance, null);
+    }
+
+    /**
+     * @param nearby entities the caller already fetched, or null to ask the level
+     */
+    private static boolean isValid(BlockPos railPos, double placeRange, double selfDistance, List<Entity> nearby) {
         if (mc.level == null || mc.player == null) return false;
+
+        Vec3 eye = mc.player.getEyePosition();
+
+        // The cheap arithmetic first, so an out-of-range cell costs no block or entity lookups.
+        // Vanilla's own acceptance rule for a block interaction: your block reach around the block's box,
+        // plus one block of slack, for the rail cell and for the support the rail is clicked on.
+        if (!mc.player.isWithinBlockInteractionRange(railPos, 1.0)) return false;
+        if (!mc.player.isWithinBlockInteractionRange(railPos.below(), 1.0)) return false;
+
+        // The module's own cap, measured the same way vanilla measures the click.
+        if (new AABB(railPos).distanceToSqr(eye) > placeRange * placeRange) return false;
+        if (selfDistance > 0 && mc.player.position().distanceTo(Vec3.atCenterOf(railPos)) < selfDistance) return false;
 
         // Plants are broken before the rail goes down, so a grassy or flowery cell is a valid spot.
         BlockState state = mc.level.getBlockState(railPos);
@@ -115,21 +140,25 @@ public final class CartSpotFinder {
         if (!Blocks.RAIL.defaultBlockState().canSurvive(mc.level, railPos)) return false;
 
         // No player, mob or minecart standing in the cell.
-        if (!mc.level.isUnobstructed(Blocks.RAIL.defaultBlockState(), railPos, CollisionContext.empty())) return false;
+        if (nearby == null) {
+            if (!mc.level.isUnobstructed(Blocks.RAIL.defaultBlockState(), railPos, CollisionContext.empty())) return false;
+        } else if (isObstructed(nearby, railPos)) {
+            return false;
+        }
 
-        CartSpot spot = new CartSpot(railPos);
-        Vec3 eye = mc.player.getEyePosition();
+        // The ray is the most expensive check, so it goes last.
+        return hasLineOfSight(eye, new CartSpot(railPos));
+    }
 
-        // Vanilla's own acceptance rule for a block interaction: your block reach around the block's box,
-        // plus one block of slack, for the rail cell and for the support the rail is clicked on.
-        if (!mc.player.isWithinBlockInteractionRange(railPos, 1.0)) return false;
-        if (!mc.player.isWithinBlockInteractionRange(railPos.below(), 1.0)) return false;
+    /** The level's unobstructed test, against an entity list the caller already has. */
+    private static boolean isObstructed(List<Entity> nearby, BlockPos railPos) {
+        AABB shape = Blocks.RAIL.defaultBlockState().getCollisionShape(mc.level, railPos).bounds().move(railPos.getX(), railPos.getY(), railPos.getZ());
 
-        // The module's own cap, measured the same way vanilla measures the click.
-        if (new AABB(railPos).distanceToSqr(eye) > placeRange * placeRange) return false;
-        if (selfDistance > 0 && mc.player.position().distanceTo(Vec3.atCenterOf(railPos)) < selfDistance) return false;
+        for (Entity entity : nearby) {
+            if (!entity.isIgnoringBlockTriggers() && entity.getBoundingBox().intersects(shape)) return true;
+        }
 
-        return hasLineOfSight(eye, spot);
+        return false;
     }
 
     /**
@@ -137,6 +166,10 @@ public final class CartSpotFinder {
      * block or a mob in the way.
      */
     public static boolean hasClearPath(Vec3 eye, CartSpot spot, double speed, Vec3 motion) {
+        return hasClearPath(eye, spot, speed, motion, null);
+    }
+
+    private static boolean hasClearPath(Vec3 eye, CartSpot spot, double speed, Vec3 motion, List<Entity> nearby) {
         if (mc.level == null || mc.player == null) return false;
 
         Vec3 spawn = eye.add(0, -0.1, 0);
@@ -151,9 +184,9 @@ public final class CartSpotFinder {
             if (!state.isAir() && !state.canBeReplaced() && !CartClear.isClearable(cell.pos())) return false;
         }
 
-        AABB area = new AABB(eye, spot.aimPoint()).inflate(1.5);
+        if (nearby == null) nearby = mc.level.getEntities(mc.player, new AABB(eye, spot.aimPoint()).inflate(1.5));
 
-        for (Entity entity : mc.level.getEntities(mc.player, area)) {
+        for (Entity entity : nearby) {
             if (entity == mc.player || !(entity instanceof LivingEntity) || !entity.isAlive() || entity.isSpectator()) continue;
 
             AABB entityBox = entity.getBoundingBox();
@@ -171,12 +204,17 @@ public final class CartSpotFinder {
      * clips somebody standing in front of the cart never explodes it.
      */
     public static boolean hasClearShot(Vec3 eye, CartSpot spot) {
+        return hasClearShot(eye, spot, null);
+    }
+
+    private static boolean hasClearShot(Vec3 eye, CartSpot spot, List<Entity> nearby) {
         if (mc.level == null || mc.player == null) return false;
 
         Vec3 aim = spot.aimPoint();
-        AABB area = new AABB(eye, aim).inflate(0.5);
 
-        for (Entity entity : mc.level.getEntities(mc.player, area)) {
+        if (nearby == null) nearby = mc.level.getEntities(mc.player, new AABB(eye, aim).inflate(0.5));
+
+        for (Entity entity : nearby) {
             if (entity == mc.player || !(entity instanceof LivingEntity) || !entity.isAlive() || entity.isSpectator()) continue;
 
             if (entity.getBoundingBox().inflate(0.3).clip(eye, aim).isPresent()) return false;

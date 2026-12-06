@@ -218,6 +218,8 @@ public abstract class CartModule extends Module {
             return;
         }
 
+        if (stage == Stage.IDLE) return;
+
         // Before this tick's movement: the difference to it is the movement the server puts on the arrow.
         lastPos = mc.player.position();
 
