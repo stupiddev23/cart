@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.3
+
+- **Crossbow Cart fires again.** With `rotate` on, the shot was queued for later in the tick but the run was
+  cleaned up first, so the crossbow was never used; the cleanup now waits for the shot.
+- **The placement limit is the server's own.** A spot is accepted when vanilla would accept the click (your
+  block reach plus one block of slack), with `place-range` as the cap instead of a stricter centre-of-the-cell
+  rule, so a spot your crosshair shows and the server takes is no longer refused.
+- **The flame is checked against the shot before firing.** If the movement changed the arc enough to leave the
+  lit cell, the module lights the cell the shot crosses now and fires after that.
+
 ## 1.3.2
 
 - **A spot the server accepts is no longer refused as out of reach.** The distance is checked against the
