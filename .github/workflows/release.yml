@@ -19,17 +19,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Read the mod version
+      - name: Read the versions
         id: version
         run: |
           version=$(sed -n 's/^mod-version = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
-          if [ -z "$version" ]; then
-            echo "Could not read mod-version from gradle/libs.versions.toml" >&2
+          jdk=$(sed -n 's/^jdk = "\(.*\)"$/\1/p' gradle/libs.versions.toml)
+          if [ -z "$version" ] || [ -z "$jdk" ]; then
+            echo "Could not read mod-version or jdk from gradle/libs.versions.toml" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "jdk=$jdk" >> "$GITHUB_OUTPUT"
 
-      # One release per version: bump mod-version in gradle/libs.versions.toml to publish again.
+      # One release per version: bump mod-version in gradle/libs.versions.toml to publish a new one.
+      # A version that is already published only has its notes refreshed from CHANGELOG.md.
       - name: Check whether the release exists
         id: check
         env:
@@ -37,17 +40,31 @@ jobs:
         run: |
           if gh release view "v${{ steps.version.outputs.version }}" > /dev/null 2>&1; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "v${{ steps.version.outputs.version }} is already published, nothing to do."
+            echo "v${{ steps.version.outputs.version }} is already published, refreshing its notes."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Build the release notes
+        run: |
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v version="${{ steps.version.outputs.version }}" '
+            $0 == "## " version { capture = 1; next }
+            capture && /^## / { exit }
+            capture { print }
+          ' CHANGELOG.md | sed '/./,$!d' > "$notes"
+          if [ ! -s "$notes" ]; then
+            echo "CHANGELOG.md has no section for ${{ steps.version.outputs.version }}" >&2
+            exit 1
+          fi
+          cat .github/release-footer.md >> "$notes"
 
       - name: Set up Java
         if: steps.check.outputs.exists == 'false'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '25'
+          java-version: ${{ steps.version.outputs.jdk }}
 
       - name: Set up Gradle
         if: steps.check.outputs.exists == 'false'
@@ -66,21 +83,6 @@ jobs:
             exit 1
           fi
 
-      - name: Extract the release notes
-        if: steps.check.outputs.exists == 'false'
-        run: |
-          notes="$RUNNER_TEMP/release-notes.md"
-          awk -v version="${{ steps.version.outputs.version }}" '
-            $0 == "## " version { capture = 1; next }
-            capture && /^## / { exit }
-            capture { print }
-          ' CHANGELOG.md | sed '/./,$!d' > "$notes"
-          if [ ! -s "$notes" ]; then
-            echo "CHANGELOG.md has no section for ${{ steps.version.outputs.version }}" >&2
-            exit 1
-          fi
-          cat .github/release-footer.md >> "$notes"
-
       - name: Create the release
         if: steps.check.outputs.exists == 'false'
         env:
@@ -93,3 +95,11 @@ jobs:
             --title "Cart v$version" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             --target "${{ github.sha }}"
+
+      - name: Refresh the notes of the published release
+        if: steps.check.outputs.exists == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release edit "v${{ steps.version.outputs.version }}" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

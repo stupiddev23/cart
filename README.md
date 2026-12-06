@@ -24,7 +24,7 @@ Versions live in [`gradle/libs.versions.toml`](gradle/libs.versions.toml). Chang
 ./gradlew build
 ```
 
-The jar lands in `build/libs/cart-<version>.jar`, named after `mod-version` in the same file. Put it in `.minecraft/mods` next to `meteor-client`, with Fabric Loader and Java 25 installed.
+The jar lands in `build/libs/cart-<version>.jar`, named after `mod-version` in the same file. Put it in `.minecraft/mods` next to `meteor-client`, with Fabric Loader and Java 25 installed. Delete any older `cart-*.jar` first: two jars with the same mod id stop the game from loading.
 
 ## Bind a key
 
