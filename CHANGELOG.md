@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1
+
+- The fire cell stops at the first tick the arrow touches the cart, so a shot that only clips the cart's
+  corner no longer puts the flame behind it.
+
 ## 1.3.0
 
 - **Meteor's Reach extends the cart range.** While Reach is on, its `extra-block-reach` is added to
