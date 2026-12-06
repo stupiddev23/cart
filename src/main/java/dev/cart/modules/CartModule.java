@@ -158,6 +158,7 @@ public abstract class CartModule extends Module {
     private String spotError = "No cart spot found.";
     private int ticks;
     private int cartAttempts;
+    private boolean fromAction;
 
     protected CartModule(Category category, String name, String description, boolean insta, int defaultKey) {
         super(category, name, description);
@@ -171,12 +172,11 @@ public abstract class CartModule extends Module {
             .defaultValue(Keybind.fromKey(defaultKey))
             .build()
         );
-
     }
 
     @Override
     public void onActivate() {
-        begin();
+        begin(false);
     }
 
     @Override
@@ -197,12 +197,12 @@ public abstract class CartModule extends Module {
 
     /** Called by {@link CartKeys} when a key is pressed, so the action also works with the module off. */
     void onActionKey(KeyEvent input) {
-        if (canRunAction() && actionBind.get().matches(input)) begin();
+        if (canRunAction() && actionBind.get().matches(input)) begin(true);
     }
 
     /** Called by {@link CartKeys} when a mouse button is pressed. */
     void onActionClick(MouseButtonInfo input) {
-        if (canRunAction() && actionBind.get().matches(input)) begin();
+        if (canRunAction() && actionBind.get().matches(input)) begin(true);
     }
 
     private boolean canRunAction() {
@@ -238,8 +238,8 @@ public abstract class CartModule extends Module {
 
     private void prepare() {
         // Meteor re-activates modules that were saved as active when a world is joined, which must never
-        // fire a cart by itself.
-        if (mc.player.tickCount < 20) {
+        // fire a cart by itself. A key press in that window is deliberate, so only it gets through.
+        if (!fromAction && mc.player.tickCount < 20) {
             stop();
             return;
         }
@@ -666,14 +666,19 @@ public abstract class CartModule extends Module {
         cleanup();
     }
 
-    /** A run that starts from the action bind, or from the module being turned on. */
-    private void begin() {
+    /**
+     * A run that starts from the action bind, or from the module being turned on.
+     *
+     * @param fromAction whether a key or button press started it, rather than the module being activated
+     */
+    private void begin(boolean fromAction) {
         cleanup();
 
         stage = Stage.PREPARE;
         ticks = 0;
         cartAttempts = 0;
         loadout = new CartLoadout();
+        this.fromAction = fromAction;
     }
 
     /** Puts everything back, whether the run finished, failed or was cancelled. */
