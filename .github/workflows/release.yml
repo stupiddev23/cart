@@ -48,11 +48,15 @@ jobs:
       - name: Build the release notes
         run: |
           notes="$RUNNER_TEMP/release-notes.md"
-          awk -v version="${{ steps.version.outputs.version }}" '
-            $0 == "## " version { capture = 1; next }
-            capture && /^## / { exit }
-            capture { print }
-          ' CHANGELOG.md | sed '/./,$!d' > "$notes"
+          {
+            echo "Cart **v${{ steps.version.outputs.version }}** is out. Here is what changed:"
+            echo
+            awk -v version="${{ steps.version.outputs.version }}" '
+              $0 == "## " version { capture = 1; next }
+              capture && /^## / { exit }
+              capture { print }
+            ' CHANGELOG.md | sed '/./,$!d'
+          } > "$notes"
           if [ ! -s "$notes" ]; then
             echo "CHANGELOG.md has no section for ${{ steps.version.outputs.version }}" >&2
             exit 1
