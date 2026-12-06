@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.2
+
+- **A spot the server accepts is no longer refused as out of reach.** The distance is checked against the
+  rail cell's block the way vanilla checks it, instead of against the cell's centre, and `place-range` is
+  raised to your actual block reach - so Meteor's Reach applies to the cart too.
+- **The spot search checks the arrow's arc, not only the straight line.** A cart next to a player whose
+  straight line is clear but whose arc clips a ledge or a mob is no longer preferred.
+- **The flame sits in the deeper of the two cells nearest the cart**, and the click that lights it is checked
+  against your reach, so a small movement change between lighting it and shooting cannot leave the arrow
+  just outside the flame.
+
 ## 1.3.1
 
 - The fire cell stops at the first tick the arrow touches the cart, so a shot that only clips the cart's
