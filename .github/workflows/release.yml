@@ -29,6 +29,7 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # One release per version: bump mod-version in gradle/libs.versions.toml to publish again.
       - name: Check whether the release exists
         id: check
         env:
@@ -56,6 +57,15 @@ jobs:
         if: steps.check.outputs.exists == 'false'
         run: ./gradlew build --no-daemon
 
+      - name: Check that the jar reports this version
+        if: steps.check.outputs.exists == 'false'
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          if ! unzip -p "build/libs/cart-$version.jar" fabric.mod.json | grep -q "\"version\": \"$version\""; then
+            echo "The built jar does not report version $version" >&2
+            exit 1
+          fi
+
       - name: Extract the release notes
         if: steps.check.outputs.exists == 'false'
         run: |
@@ -64,7 +74,7 @@ jobs:
             $0 == "## " version { capture = 1; next }
             capture && /^## / { exit }
             capture { print }
-          ' CHANGELOG.md > "$notes"
+          ' CHANGELOG.md | sed '/./,$!d' > "$notes"
           if [ ! -s "$notes" ]; then
             echo "CHANGELOG.md has no section for ${{ steps.version.outputs.version }}" >&2
             exit 1
