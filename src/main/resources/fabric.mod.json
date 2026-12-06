@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "cart",
+  "version": "${version}",
+  "name": "Cart",
+  "description": "Meteor Client addon that automates cart PvP: insta carts and crossbow carts on a keybind.",
+  "authors": [
+    "stupiddev23"
+  ],
+  "contact": {
+    "sources": "https://github.com/stupiddev23/cart"
+  },
+  "environment": "client",
+  "entrypoints": {
+    "meteor": [
+      "dev.cart.CartAddon"
+    ]
+  },
+  "custom": {
+    "meteor-client:color": "236,94,36",
+    "modmenu": {
+      "parent": {
+        "id": "meteor-client"
+      }
+    }
+  },
+  "depends": {
+    "java": ">=${jdk_version}",
+    "minecraft": "${minecraft_version}",
+    "meteor-client": "*"
+  }
+}
