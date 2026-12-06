@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.4
+
+- **Crossbow Cart works with `rotate` off.** The flame check read the movement of the release tick, which
+  does not exist yet when the shot runs before the movement; it now picks the right movement for each path.
+- **The bow shot holds on to its spot.** The queued shot no longer reads the module's spot field, which a
+  second press or a world leave could clear before the callback ran.
+- **`place-range` is never less than your placement reach.** When your block reach plus one block (what the
+  server accepts) is larger than the setting, the module uses that, so a spot the server takes is not refused;
+  raise it to place only closer.
+
 ## 1.3.3
 
 - **Crossbow Cart fires again.** With `rotate` on, the shot was queued for later in the tick but the run was
