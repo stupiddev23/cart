@@ -31,10 +31,13 @@ The jar lands in `build/libs/cart-<version>.jar`, named after `mod-version` in t
 Meteor's GUI is opened with **Right Shift** by default.
 
 1. Open the GUI and go to **Modules**, then the **Cart** category.
-2. Click **Insta Cart** (or **Crossbow Cart**) and use its **Bind** widget, then press the key you want.
-3. Close the GUI. The module is one-shot: press the bind, it runs the whole sequence, then switches itself off.
+2. Click **Insta Cart** (or **Crossbow Cart**), find **action-bind** in its settings and press the key you want.
+3. Close the GUI. That bind is the action: it runs the whole sequence straight away and does not turn the
+   module on. The module's own **Bind** widget is left free; if you bind it, it still works as a one-shot
+   toggle.
 
-Both modules come bound: **G** for Insta Cart and **H** for Crossbow Cart. Use the **Bind** widget to change them; a config from an older install is given the default bind when the game next loads it.
+Both modules ship with an action bind: **G** for Insta Cart and **H** for Crossbow Cart. A config from an older
+version is migrated when it loads - the old toggle bind on that key is dropped, so the key only fires the cart.
 
 ## What you need in your inventory
 
@@ -54,9 +57,9 @@ Everything is taken from anywhere in your inventory - hotbar, offhand or main in
 
 ## How it works
 
-1. **Spot.** With `target` on **Enemy** (the default) it looks for the closest player, scans the blocks around their feet and picks the closest cell that has a sturdy block below it, room for a rail and a cart, no entity standing in it, line of sight from your eyes, and that is both within reach and outside your `self-distance`. Nobody in range is not a problem: it falls back to the block under your crosshair instead of failing. With **Look** it always uses the block you aim at: the rail goes into that cell, or on top of it when the block is solid. Insta Cart picks the spot again at the moment the bow reaches full charge, so a player who moved while you were drawing still gets carted where they are.
+1. **Spot.** With `target` on **Enemy** (the default) it looks for the closest player, scans the blocks around their feet and picks the closest cell that has a sturdy block below it, room for a rail and a cart, no entity standing in it, line of sight from your eyes, that is both within reach and outside your `self-distance`, and whose arrow line is not blocked by a player or mob. Nobody in range is not a problem: it falls back to the block under your crosshair instead of failing. With **Look** it always uses the block you aim at: the rail goes into that cell, or on top of it when the block is solid. Insta Cart picks the spot again at the moment the bow reaches full charge, so a player who moved while you were drawing still gets carted where they are.
 2. **Clear.** Grass, flowers and bushes in the cart's cell or along the arrow's path are broken with a click before anything is placed, so a spot is never refused just because it is overgrown (at most eight plants per run; crops are left alone).
-3. **Aim.** The ballistic solver simulates real arrow physics (`velocity *= 0.99`, `velocity.y -= 0.05` per tick) and picks the flat solution that reaches the cart in one or two ticks, so the arrow arrives exactly where the cart goes.
+3. **Aim.** The ballistic solver simulates real arrow physics (`velocity *= 0.99`, `velocity.y -= 0.05` per tick) and adds the movement the arrow inherits from you (`Projectile#shootFromRotation`), then only accepts a pitch whose tick segment actually crosses the cart's hitbox and centres it - so running, strafing and falling no longer throw the shot off. The bow is released one tick past full charge so a server clock a tick behind cannot turn the shot into a weaker 19 tick draw.
 4. **Place.** The rail and the cart are placed in the same tick, with the cart packet pointing at the rail cell. A human needs two hotbar switches, two clicks and the reaction time after the shot; this does both in the tick the bow is released, which is what makes an insta cart possible at close range.
 5. **Crossbow.** Once the setup is confirmed by the server it puts fire in the cell the arrow crosses right before the cart (lit by clicking the block below it, or a neighbouring block when there is no floor), waits for the fire, then shoots the crossbow through the flame.
 
@@ -66,6 +69,7 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 
 | Setting | Default | What it does |
 |---|---|---|
+| `action-bind` | G / H | Runs the cart sequence immediately, without turning the module on |
 | `rotate` | on | Server-side rotate towards the spot and the shot |
 | `swap-back` | on | Restore your selected hotbar slot after each item use (stacks moved in from your inventory are always put back when the run ends) |
 | `place-range` | 4.5 | Max distance from your eyes to place the rail, cart and fire |

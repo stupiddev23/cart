@@ -3,9 +3,11 @@ package dev.cart.utils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -73,8 +75,9 @@ public final class CartSpotFinder {
                     double enemyDistance = center.distanceTo(targetCenter);
                     if (enemyDistance > cartDistance) continue;
 
-                    // Prefer the cart that is closest to the target, then the one closest to us.
-                    double score = enemyDistance + center.distanceTo(eye) * 0.1;
+                    // Prefer a cart whose arrow line does not pass through a player or mob, then the one
+                    // closest to the target, then the one closest to us.
+                    double score = (hasClearShot(eye, candidate) ? 0 : 100) + enemyDistance + center.distanceTo(eye) * 0.1;
                     if (score < bestScore) {
                         bestScore = score;
                         best = candidate;
@@ -109,6 +112,25 @@ public final class CartSpotFinder {
         if (selfDistance > 0 && mc.player.position().distanceTo(Vec3.atCenterOf(railPos)) < selfDistance) return false;
 
         return hasLineOfSight(eye, spot);
+    }
+
+    /**
+     * Whether an arrow from the eyes reaches the cart without hitting a player or mob first - an arrow that
+     * clips somebody standing in front of the cart never explodes it.
+     */
+    public static boolean hasClearShot(Vec3 eye, CartSpot spot) {
+        if (mc.level == null || mc.player == null) return false;
+
+        Vec3 aim = spot.aimPoint();
+        AABB area = new AABB(eye, aim).inflate(0.5);
+
+        for (Entity entity : mc.level.getEntities(mc.player, area)) {
+            if (entity == mc.player || !(entity instanceof LivingEntity) || !entity.isAlive() || entity.isSpectator()) continue;
+
+            if (entity.getBoundingBox().inflate(0.3).clip(eye, aim).isPresent()) return false;
+        }
+
+        return true;
     }
 
     /** Straight line of sight from the eyes to the minecart, ignoring fire. */

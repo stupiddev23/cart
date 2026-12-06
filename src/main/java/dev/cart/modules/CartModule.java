@@ -8,11 +8,15 @@ import dev.cart.utils.CartPlacer;
 import dev.cart.utils.CartSpot;
 import dev.cart.utils.CartSpotFinder;
 import dev.cart.utils.TargetMode;
+import meteordevelopment.meteorclient.MeteorClient;
+import meteordevelopment.meteorclient.events.meteor.KeyInputEvent;
+import meteordevelopment.meteorclient.events.meteor.MouseClickEvent;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
 import meteordevelopment.meteorclient.settings.EnumSetting;
 import meteordevelopment.meteorclient.settings.IntSetting;
+import meteordevelopment.meteorclient.settings.KeybindSetting;
 import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
 import meteordevelopment.meteorclient.systems.modules.Category;
@@ -24,6 +28,8 @@ import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.player.Rotations;
 import meteordevelopment.meteorclient.utils.misc.Keybind;
+import meteordevelopment.meteorclient.utils.misc.input.KeyAction;
+import meteordevelopment.orbit.EventHandler;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.InteractionHand;
@@ -64,12 +70,17 @@ public abstract class CartModule extends Module {
     }
 
     private static final int ROTATION_PRIORITY = 100;
-    private static final int BOW_FULL_CHARGE = 20;
+
+    // One tick past full charge: the server's use clock can be a tick behind ours, and a 19 tick draw is a
+    // weaker shot that lands short of the cart.
+    private static final int BOW_FULL_CHARGE = 21;
+
     private static final int INSTA_CONFIRM_LIMIT = 10;
 
     /** Set once by the subclass constructor. */
     private boolean insta;
     private final int defaultKey;
+    private final Setting<Keybind> actionBind;
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgTarget = settings.createGroup("Target");
@@ -157,59 +168,60 @@ public abstract class CartModule extends Module {
         this.insta = insta;
         this.defaultKey = defaultKey;
 
-        keybind.set(Keybind.fromKey(defaultKey));
+        actionBind = sgGeneral.add(new KeybindSetting.Builder()
+            .name("action-bind")
+            .description("Runs the cart sequence immediately, without turning the module on. The module's own bind is left free.")
+            .defaultValue(Keybind.fromKey(defaultKey))
+            .build()
+        );
+
+        // The action has to start and tick while the module is off, so this listens all the time instead of
+        // only while it is active.
+        autoSubscribe = false;
+        MeteorClient.EVENT_BUS.subscribe(this);
     }
 
     @Override
     public void onActivate() {
-        stage = Stage.PREPARE;
-        spot = null;
-        firePos = null;
-        ticks = 0;
-        cartAttempts = 0;
-        holdingUseKey = false;
-        loadout = new CartLoadout();
+        begin();
     }
 
     @Override
     public Module fromTag(CompoundTag tag) {
         super.fromTag(tag);
 
-        // A config saved before the default bind existed would otherwise leave the module unbound.
-        if (!keybind.isSet()) keybind.set(Keybind.fromKey(defaultKey));
+        // Before 1.2.0 the module bind was the key that ran the cart. It lives in "action-bind" now, so a
+        // saved toggle bind on that key is dropped instead of toggling the module at the same time.
+        if (keybind.isSet() && !keybind.hasMods() && keybind.getValue() == defaultKey) keybind.set(Keybind.none());
 
         return this;
     }
 
     @Override
     public void onDeactivate() {
-        stage = Stage.IDLE;
-        spot = null;
-        firePos = null;
+        cleanup();
+    }
 
-        // The bow is only released by vanilla while the use key is held, so a cancelled draw has to be
-        // released here or the player stays slowed with the item in use.
-        if (holdingUseKey) {
-            holdingUseKey = false;
-            mc.options.keyUse.setDown(false);
+    @EventHandler
+    private void onActionKey(KeyInputEvent event) {
+        if (event.action != KeyAction.Press || !canRunAction()) return;
+        if (actionBind.get().matches(event.input)) begin();
+    }
 
-            if (mc.player != null && mc.player.isUsingItem()) mc.gameMode.releaseUsingItem(mc.player);
-        }
+    @EventHandler
+    private void onActionClick(MouseClickEvent event) {
+        if (event.action != KeyAction.Press || !canRunAction()) return;
+        if (actionBind.get().matches(event.input)) begin();
+    }
 
-        if (mc.player != null) {
-            if (InvUtils.previousSlot != -1) InvUtils.swapBack();
-        } else {
-            // Leaving a world with a swap still pending would make the next run restore a stale slot.
-            InvUtils.previousSlot = -1;
-        }
-
-        if (loadout != null) loadout.restore();
+    private boolean canRunAction() {
+        return mc.player != null && mc.gui.screen() == null;
     }
 
     /** Called from the subclass' {@link TickEvent.Pre} handler. */
     protected void tick() {
         if (!Utils.canUpdate() || mc.player == null || mc.level == null) {
-            stop();
+            if (stage != Stage.IDLE) cleanup();
             return;
         }
 
@@ -220,7 +232,7 @@ public abstract class CartModule extends Module {
                 placeSetup(true);
 
                 ticks = 0;
-                if (isActive()) stage = Stage.WAIT_SETUP;
+                if (stage == Stage.PLACE_SETUP) stage = Stage.WAIT_SETUP;
             }
             case WAIT_SETUP -> waitSetup();
             case PLACE_FIRE -> placeFire();
@@ -289,10 +301,7 @@ public abstract class CartModule extends Module {
 
         spot = fresh;
 
-        Vec3 eye = arrowOrigin();
-        Vec3 target = spot.aimPoint();
-        double yaw = CartAim.yawTo(eye, target);
-        double pitch = CartAim.pitchTo(eye, target, CartAim.BOW_SPEED);
+        CartAim.Aim aim = aimAt(spot, CartAim.BOW_SPEED);
 
         Runnable action = () -> {
             releaseBow();
@@ -301,11 +310,11 @@ public abstract class CartModule extends Module {
             placeSetup(false);
         };
 
-        if (rotate.get()) Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, action);
+        if (rotate.get()) Rotations.rotate(aim.yaw(), aim.pitch(), ROTATION_PRIORITY, action);
         else action.run();
 
         ticks = 0;
-        if (isActive()) stage = Stage.WAIT_SETUP;
+        if (stage == Stage.DRAW) stage = Stage.WAIT_SETUP;
     }
 
     private void placeSetup(boolean rotateToSpot) {
@@ -472,10 +481,7 @@ public abstract class CartModule extends Module {
             return;
         }
 
-        Vec3 eye = arrowOrigin();
-        Vec3 target = spot.aimPoint();
-        double yaw = CartAim.yawTo(eye, target);
-        double pitch = CartAim.pitchTo(eye, target, CartAim.CROSSBOW_SPEED);
+        CartAim.Aim aim = aimAt(spot, CartAim.CROSSBOW_SPEED);
 
         Runnable shot = () -> {
             if (!CartPlacer.useItem(crossbow, swapBack.get())) return;
@@ -483,7 +489,7 @@ public abstract class CartModule extends Module {
             if (swapBack.get()) InvUtils.swapBack();
         };
 
-        if (rotate.get()) Rotations.rotate(yaw, pitch, ROTATION_PRIORITY, shot);
+        if (rotate.get()) Rotations.rotate(aim.yaw(), aim.pitch(), ROTATION_PRIORITY, shot);
         else shot.run();
 
         stop();
@@ -652,11 +658,57 @@ public abstract class CartModule extends Module {
     }
 
     private void stop() {
+        cleanup();
+
+        if (isActive()) toggle();
+    }
+
+    /** A run that starts from the action bind, or from the module being turned on. */
+    private void begin() {
+        cleanup();
+
+        stage = Stage.PREPARE;
+        ticks = 0;
+        cartAttempts = 0;
+        loadout = new CartLoadout();
+    }
+
+    /** Puts everything back, whether the run finished, failed or was cancelled. */
+    private void cleanup() {
         stage = Stage.IDLE;
         spot = null;
         firePos = null;
 
-        if (isActive()) toggle();
+        // The bow is only released by vanilla while the use key is held, so a cancelled draw has to be
+        // released here or the player stays slowed with the item in use.
+        if (holdingUseKey) {
+            holdingUseKey = false;
+            mc.options.keyUse.setDown(false);
+
+            if (mc.player != null && mc.player.isUsingItem()) mc.gameMode.releaseUsingItem(mc.player);
+        }
+
+        if (mc.player != null) {
+            if (InvUtils.previousSlot != -1) InvUtils.swapBack();
+        } else {
+            // Leaving a world with a swap still pending would make the next run restore a stale slot.
+            InvUtils.previousSlot = -1;
+        }
+
+        if (loadout != null) {
+            loadout.restore();
+            loadout = null;
+        }
+    }
+
+    /** Solves the shot for the cart, taking the movement the arrow inherits from us into account. */
+    private CartAim.Aim aimAt(CartSpot target, double speed) {
+        Vec3 motion = mc.player.getDeltaMovement();
+
+        // Vanilla only passes downward movement on when the shooter is not standing on the ground.
+        if (mc.player.onGround()) motion = new Vec3(motion.x, 0, motion.z);
+
+        return CartAim.solve(arrowOrigin(), target.cartBox(), speed, motion);
     }
 
     //endregion

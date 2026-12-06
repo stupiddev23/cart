@@ -1,15 +1,17 @@
 package dev.cart.utils;
 
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
  * Arrow ballistics and look angles.
  *
- * <p>Minecraft arrows tick as {@code pos += velocity; velocity *= 0.99; velocity.y -= 0.05}, so a shot
- * crosses a cart-sized target between two ticks at full speed. The solver therefore measures the closest
- * approach along each tick's movement segment instead of only sampling arrow positions, and picks the
- * trajectory that reaches the target soonest - the flat shot, because the cart is placed before the arrow
- * arrives.
+ * <p>An arrow ticks as {@code pos += velocity; velocity *= 0.99; velocity.y -= 0.05}, and vanilla adds the
+ * shooter's own movement to the shot ({@code Projectile#shootFromRotation}), so a player who is running or
+ * falling misses by roughly a block when the solver assumes a standing shot. This solver simulates the real
+ * initial velocity, shifts the aim point by that movement so the arrow still meets the cart, and only
+ * accepts trajectories whose tick segments actually cross the cart's hitbox - a trajectory that passes
+ * half a block over the cart is a miss, not a hit.
  */
 public final class CartAim {
     /** Full charge bow: 3.0 blocks per tick. */
@@ -17,38 +19,62 @@ public final class CartAim {
     /** Charged crossbow: 3.15 blocks per tick. */
     public static final double CROSSBOW_SPEED = 3.15;
 
-    /** The cart hitbox is about 0.7 blocks tall and 0.98 wide, so half a block of miss still connects. */
-    private static final double HIT_RADIUS_SQ = 0.25;
     private static final double DRAG = 0.99;
     private static final double GRAVITY = 0.05;
-    private static final int MAX_TICKS = 300;
+
+    /** Every spot is within reach, so a shot that needs more ticks than this is never the shot we want. */
+    private static final int MAX_TICKS = 4;
+    private static final double COARSE_STEP = 0.25;
+    private static final double FINE_RANGE = 0.75;
+    private static final double FINE_STEP = 0.05;
 
     private CartAim() {
+    }
+
+    /** A look direction that puts the arrow through the cart. */
+    public record Aim(double yaw, double pitch) {
+    }
+
+    /**
+     * Solves a shot from the eyes through the middle of a cart that occupies {@code cartBox}.
+     *
+     * @param motion the shooter's own movement, which the arrow inherits
+     */
+    public static Aim solve(Vec3 eye, AABB cartBox, double speed, Vec3 motion) {
+        Vec3 aimPoint = cartBox.getCenter();
+
+        // The server spawns the arrow where it thinks we are once this tick's movement packet lands.
+        Vec3 from = eye.add(motion);
+
+        // Aim where the cart has to be for the inherited movement to cancel out over the flight.
+        double flight = Math.max(1.0, Math.ceil(from.distanceTo(aimPoint) / speed));
+        double yaw = yawTo(from, aimPoint.subtract(motion.scale(flight)));
+
+        Shot best = null;
+
+        for (double pitch = -60.0; pitch <= 60.0; pitch += COARSE_STEP) {
+            Shot shot = test(from, aimPoint, cartBox, speed, motion, yaw, pitch);
+            if (shot != null && isBetter(shot, best)) best = shot;
+        }
+
+        if (best == null) return new Aim(yaw, flatPitch(from, aimPoint));
+
+        // Refine around the winner so the arrow goes through the middle of the cart rather than its edge.
+        Shot refined = best;
+
+        for (double yawOffset = -FINE_RANGE; yawOffset <= FINE_RANGE; yawOffset += FINE_STEP) {
+            for (double pitchOffset = -FINE_RANGE; pitchOffset <= FINE_RANGE; pitchOffset += FINE_STEP) {
+                Shot shot = test(from, aimPoint, cartBox, speed, motion, best.yaw() + yawOffset, best.pitch() + pitchOffset);
+                if (shot != null && shot.missSq() < refined.missSq()) refined = shot;
+            }
+        }
+
+        return new Aim(refined.yaw(), refined.pitch());
     }
 
     /** Absolute yaw (degrees) that points from {@code from} to {@code to}. */
     public static double yawTo(Vec3 from, Vec3 to) {
         return Math.toDegrees(Math.atan2(-(to.x - from.x), to.z - from.z));
-    }
-
-    /** Pitch (degrees, positive is down) that lands an arrow on {@code target} soonest. */
-    public static double pitchTo(Vec3 from, Vec3 to, double speed) {
-        Solution best = null;
-
-        for (double pitch = -85.0; pitch <= 85.0; pitch += 0.25) {
-            Solution solution = simulate(from, to, speed, pitch);
-            if (solution.missSq > HIT_RADIUS_SQ) continue;
-
-            // Soonest hit wins; ties go to the tighter trajectory.
-            if (best == null
-                || solution.ticks < best.ticks
-                || (solution.ticks == best.ticks && solution.missSq < best.missSq)) {
-                best = solution;
-            }
-        }
-
-        if (best == null) return flatPitch(from, to);
-        return refine(from, to, speed, best);
     }
 
     /** Straight line pitch, used when no ballistic solution exists (for example when the target is obscured). */
@@ -60,58 +86,89 @@ public final class CartAim {
         return Math.toDegrees(-Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
     }
 
-    private static double refine(Vec3 from, Vec3 to, double speed, Solution around) {
-        Solution best = around;
-
-        for (double pitch = around.pitch - 0.3; pitch <= around.pitch + 0.3; pitch += 0.01) {
-            Solution solution = simulate(from, to, speed, pitch);
-            if (solution.missSq < best.missSq) best = solution;
-        }
-
-        return best.pitch;
+    /** Soonest hit wins; ties go to the tighter trajectory. */
+    private static boolean isBetter(Shot shot, Shot best) {
+        return best == null
+            || shot.ticks() < best.ticks()
+            || (shot.ticks() == best.ticks() && shot.missSq() < best.missSq());
     }
 
-    private static Solution simulate(Vec3 from, Vec3 to, double speed, double pitchDeg) {
-        double yaw = Math.toRadians(yawTo(from, to));
-        double pitch = Math.toRadians(pitchDeg);
+    private static Shot test(Vec3 from, Vec3 aimPoint, AABB cartBox, double speed, Vec3 motion, double yaw, double pitch) {
+        double[] velocity = velocity(yaw, pitch, speed);
 
-        double vx = -Math.sin(yaw) * Math.cos(pitch) * speed;
-        double vz = Math.cos(yaw) * Math.cos(pitch) * speed;
-        double vy = -Math.sin(pitch) * speed;
+        velocity[0] += motion.x;
+        velocity[1] += motion.y;
+        velocity[2] += motion.z;
 
         double x = from.x;
         double y = from.y;
         double z = from.z;
-
-        double bestMiss = Double.MAX_VALUE;
-        int bestTicks = 0;
 
         for (int tick = 1; tick <= MAX_TICKS; tick++) {
             double px = x;
             double py = y;
             double pz = z;
 
-            x += vx;
-            y += vy;
-            z += vz;
+            x += velocity[0];
+            y += velocity[1];
+            z += velocity[2];
 
-            vx *= DRAG;
-            vy *= DRAG;
-            vz *= DRAG;
-            vy -= GRAVITY;
+            velocity[0] *= DRAG;
+            velocity[1] *= DRAG;
+            velocity[2] *= DRAG;
+            velocity[1] -= GRAVITY;
 
-            double missSq = segmentDistanceSq(px, py, pz, x, y, z, to);
+            if (!segmentHitsBox(px, py, pz, x, y, z, cartBox)) continue;
 
-            if (missSq < bestMiss) {
-                bestMiss = missSq;
-                bestTicks = tick;
-            }
-
-            // Anything this far below the target can no longer come back up.
-            if (y < to.y - 16 && vy < 0) break;
+            return new Shot(yaw, pitch, tick, segmentDistanceSq(px, py, pz, x, y, z, aimPoint));
         }
 
-        return new Solution(pitchDeg, bestMiss, bestTicks);
+        return null;
+    }
+
+    private static double[] velocity(double yawDeg, double pitchDeg, double speed) {
+        double yaw = Math.toRadians(yawDeg);
+        double pitch = Math.toRadians(pitchDeg);
+
+        return new double[]{
+            -Math.sin(yaw) * Math.cos(pitch) * speed,
+            -Math.sin(pitch) * speed,
+            Math.cos(yaw) * Math.cos(pitch) * speed
+        };
+    }
+
+    /** Slab test: does the tick's movement segment cross the cart's box? */
+    private static boolean segmentHitsBox(double ax, double ay, double az, double bx, double by, double bz, AABB box) {
+        double[] origin = {ax, ay, az};
+        double[] delta = {bx - ax, by - ay, bz - az};
+        double[] min = {box.minX, box.minY, box.minZ};
+        double[] max = {box.maxX, box.maxY, box.maxZ};
+
+        double tMin = 0.0;
+        double tMax = 1.0;
+
+        for (int axis = 0; axis < 3; axis++) {
+            if (Math.abs(delta[axis]) < 1.0E-9) {
+                if (origin[axis] < min[axis] || origin[axis] > max[axis]) return false;
+                continue;
+            }
+
+            double t1 = (min[axis] - origin[axis]) / delta[axis];
+            double t2 = (max[axis] - origin[axis]) / delta[axis];
+
+            if (t1 > t2) {
+                double swap = t1;
+                t1 = t2;
+                t2 = swap;
+            }
+
+            tMin = Math.max(tMin, t1);
+            tMax = Math.min(tMax, t2);
+
+            if (tMin > tMax) return false;
+        }
+
+        return true;
     }
 
     private static double segmentDistanceSq(double ax, double ay, double az, double bx, double by, double bz, Vec3 point) {
@@ -136,6 +193,6 @@ public final class CartAim {
         return dx * dx + dy * dy + dz * dz;
     }
 
-    private record Solution(double pitch, double missSq, int ticks) {
+    private record Shot(double yaw, double pitch, int ticks, double missSq) {
     }
 }
