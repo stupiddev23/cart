@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- **The bind is an action bind.** `action-bind` (G for Insta Cart, H for Crossbow Cart) runs the cart sequence
+  straight away instead of turning the module on, and the module's own Bind widget is left free. A config
+  saved with the old toggle bind on that key is migrated by dropping it.
+- **Fewer misses.** The shot now compensates for your own movement, is only accepted when it crosses the
+  cart's hitbox, prefers the spot whose arrow line is not blocked by a player or mob, and is released a tick
+  past full charge so a server clock a tick behind cannot weaken the arrow.
+
 ## 1.1.0
 
 ### Added
