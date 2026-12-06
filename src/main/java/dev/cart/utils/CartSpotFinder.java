@@ -16,9 +16,9 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
 /**
  * Finds places where a rail and a TNT minecart can actually go.
  *
- * <p>A valid cart spot needs air in the cell, a sturdy block below it for the rail to sit on, no entity
- * standing in it, to be within reach and outside the self safety radius, and to be visible from the eyes so
- * the arrow can fly there.
+ * <p>A valid cart spot needs air, a clearable plant or another replaceable block in the cell, a sturdy block
+ * below it for the rail to sit on, no entity standing in it, to be within reach and outside the self safety
+ * radius, and to be visible from the eyes so the arrow can fly there.
  */
 public final class CartSpotFinder {
     private static final int SEARCH_RADIUS = 2;
@@ -34,17 +34,21 @@ public final class CartSpotFinder {
         BlockPos clicked = hit.getBlockPos();
         BlockState clickedState = mc.level.getBlockState(clicked);
 
-        BlockPos railPos;
-        if (hit.getDirection() != Direction.UP && clickedState.canBeReplaced()) {
-            // Aiming at grass and friends: the rail goes into that cell.
-            railPos = clicked;
-        } else {
-            // Aiming at a block: the rail goes on top of it.
-            railPos = clicked.above();
+        // Aiming at grass and friends: the rail goes into that cell, which is broken first. The other half
+        // of a tall plant is tried too, since only one half can hold the rail.
+        if (clickedState.canBeReplaced() || CartClear.isClearable(clicked)) {
+            if (isValid(clicked, placeRange, selfDistance)) return new CartSpot(clicked);
+
+            BlockPos below = clicked.below();
+            BlockState belowState = mc.level.getBlockState(below);
+            if ((belowState.canBeReplaced() || CartClear.isClearable(below)) && isValid(below, placeRange, selfDistance)) {
+                return new CartSpot(below);
+            }
         }
 
-        if (!isValid(railPos, placeRange, selfDistance)) return null;
-        return new CartSpot(railPos);
+        // Otherwise the rail goes on top of the block that was clicked.
+        if (isValid(clicked.above(), placeRange, selfDistance)) return new CartSpot(clicked.above());
+        return null;
     }
 
     /** Finds the spot closest to the target that is also reachable and visible. */
@@ -86,8 +90,9 @@ public final class CartSpotFinder {
     public static boolean isValid(BlockPos railPos, double placeRange, double selfDistance) {
         if (mc.level == null || mc.player == null) return false;
 
+        // Plants are broken before the rail goes down, so a grassy or flowery cell is a valid spot.
         BlockState state = mc.level.getBlockState(railPos);
-        if (!state.isAir()) return false;
+        if (!state.isAir() && !state.canBeReplaced() && !CartClear.isClearable(railPos)) return false;
 
         BlockPos supportPos = railPos.below();
         BlockState support = mc.level.getBlockState(supportPos);

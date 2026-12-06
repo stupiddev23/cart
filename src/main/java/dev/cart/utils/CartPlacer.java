@@ -6,7 +6,6 @@ import meteordevelopment.meteorclient.utils.world.BlockUtils;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.InteractionHand;
-import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
@@ -24,10 +23,7 @@ public final class CartPlacer {
     }
 
     /** Puts a rail on top of the spot's support block. */
-    public static boolean placeRail(CartSpot spot, boolean swapBack) {
-        FindItemResult rail = InvUtils.findInHotbar(Items.RAIL);
-        if (!rail.found()) return false;
-
+    public static boolean placeRail(CartSpot spot, FindItemResult rail, boolean swapBack) {
         BlockPos support = spot.supportPos();
         Vec3 hitVec = new Vec3(support.getX() + 0.5, support.getY() + 0.999, support.getZ() + 0.5);
 
@@ -35,10 +31,7 @@ public final class CartPlacer {
     }
 
     /** Puts the TNT minecart on the rail that was just placed. */
-    public static boolean placeCart(CartSpot spot, boolean swapBack) {
-        FindItemResult cart = InvUtils.findInHotbar(Items.TNT_MINECART);
-        if (!cart.found()) return false;
-
+    public static boolean placeCart(CartSpot spot, FindItemResult cart, boolean swapBack) {
         BlockPos railPos = spot.railPos();
         Vec3 hitVec = new Vec3(railPos.getX() + 0.5, railPos.getY() + 0.5, railPos.getZ() + 0.5);
 
@@ -46,10 +39,7 @@ public final class CartPlacer {
     }
 
     /** Lights the fire cell through the block next to it. */
-    public static boolean placeFire(ArrowPath.FireSpot fireSpot, boolean swapBack) {
-        FindItemResult flint = InvUtils.findInHotbar(Items.FLINT_AND_STEEL);
-        if (!flint.found()) return false;
-
+    public static boolean placeFire(ArrowPath.FireSpot fireSpot, FindItemResult flint, boolean swapBack) {
         BlockHitResult hit = new BlockHitResult(fireSpot.hitVec(), fireSpot.face(), fireSpot.clickedPos(), false);
 
         return interact(hit, flint, swapBack);

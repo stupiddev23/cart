@@ -34,9 +34,9 @@ Meteor's GUI is opened with **Right Shift** by default.
 2. Click **Insta Cart** (or **Crossbow Cart**) and use its **Bind** widget, then press the key you want.
 3. Close the GUI. The module is one-shot: press the bind, it runs the whole sequence, then switches itself off.
 
-The modules are unbound by default so they never steal a key you already use.
+Both modules come bound: **G** for Insta Cart and **H** for Crossbow Cart. Use the **Bind** widget to change them; a config from an older install is given the default bind when the game next loads it.
 
-## What you need in your hotbar
+## What you need in your inventory
 
 **Insta Cart**
 - a bow with **Flame** (without Flame the cart will not ignite - the module warns you)
@@ -50,14 +50,15 @@ The modules are unbound by default so they never steal a key you already use.
 - TNT minecarts
 - flint and steel
 
-Rails, carts and flint and steel are taken from the hotbar (offhand works too). Nothing is moved out of your inventory, so keep them on your bar.
+Everything is taken from anywhere in your inventory - hotbar, offhand or main inventory. Whatever is not already on your bar is swapped into a hotbar slot for the run and swapped back afterwards, so there is nothing to arrange beforehand; if the bar is full it borrows the last slot that is not in use and still puts it back. Arrows are read straight from your inventory.
 
 ## How it works
 
-1. **Spot.** With `target` on **Enemy** it looks for the closest player, scans the blocks around their feet and picks the closest cell that has a sturdy block below it, room for a rail and a cart, no entity standing in it, line of sight from your eyes, and that is both within reach and outside your `self-distance`. With `target` on **Look** it uses the block you are aiming at and puts the rail on top of it. Insta Cart picks the spot again at the moment the bow reaches full charge, so a player who moved while you were drawing still gets carted where they are.
-2. **Aim.** The ballistic solver simulates real arrow physics (`velocity *= 0.99`, `velocity.y -= 0.05` per tick) and picks the flat solution that reaches the cart in one or two ticks, so the arrow arrives exactly where the cart goes.
-3. **Place.** The rail and the cart are placed in the same tick, with the cart packet pointing at the rail cell. A human needs two hotbar switches, two clicks and the reaction time after the shot; this does both in the tick the bow is released, which is what makes an insta cart possible at close range.
-4. **Crossbow.** Once the setup is confirmed by the server it puts fire in the cell the arrow crosses right before the cart (lit by clicking the block below it, or a neighbouring block when there is no floor), waits for the fire, then shoots the crossbow through the flame.
+1. **Spot.** With `target` on **Enemy** (the default) it looks for the closest player, scans the blocks around their feet and picks the closest cell that has a sturdy block below it, room for a rail and a cart, no entity standing in it, line of sight from your eyes, and that is both within reach and outside your `self-distance`. Nobody in range is not a problem: it falls back to the block under your crosshair instead of failing. With **Look** it always uses the block you aim at: the rail goes into that cell, or on top of it when the block is solid. Insta Cart picks the spot again at the moment the bow reaches full charge, so a player who moved while you were drawing still gets carted where they are.
+2. **Clear.** Grass, flowers and bushes in the cart's cell or along the arrow's path are broken with a click before anything is placed, so a spot is never refused just because it is overgrown (at most eight plants per run; crops are left alone).
+3. **Aim.** The ballistic solver simulates real arrow physics (`velocity *= 0.99`, `velocity.y -= 0.05` per tick) and picks the flat solution that reaches the cart in one or two ticks, so the arrow arrives exactly where the cart goes.
+4. **Place.** The rail and the cart are placed in the same tick, with the cart packet pointing at the rail cell. A human needs two hotbar switches, two clicks and the reaction time after the shot; this does both in the tick the bow is released, which is what makes an insta cart possible at close range.
+5. **Crossbow.** Once the setup is confirmed by the server it puts fire in the cell the arrow crosses right before the cart (lit by clicking the block below it, or a neighbouring block when there is no floor), waits for the fire, then shoots the crossbow through the flame.
 
 Rotations are sent to the server only (`rotate` on by default) and your player's own yaw is put back straight after each interaction.
 
@@ -66,9 +67,9 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 | Setting | Default | What it does |
 |---|---|---|
 | `rotate` | on | Server-side rotate towards the spot and the shot |
-| `swap-back` | on | Restore your selected hotbar slot after each item use |
+| `swap-back` | on | Restore your selected hotbar slot after each item use (stacks moved in from your inventory are always put back when the run ends) |
 | `place-range` | 4.5 | Max distance from your eyes to place the rail, cart and fire |
-| `target` | Enemy | `Enemy` = next to the closest player, `Look` = the block you aim at |
+| `target` | Enemy | `Enemy` = next to the closest player, or your crosshair when nobody is near; `Look` = always the block you aim at |
 | `enemy-range` | 6.0 | How far to search for a player |
 | `cart-distance` | 2.0 | Max distance between the cart and the target |
 | `self-distance` | 2.0 | Never place a cart closer than this to yourself (0 disables) |
@@ -79,7 +80,8 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 - **Carting hurts.** A TNT minecart explosion does not check who lit it. `self-distance` keeps the cart away from your feet, but at close range you will take damage - raise it if you keep popping your own totem.
 - **Line of sight is required.** If a block is between your eyes and the spot, the module refuses instead of wasting a cart.
 - **The server has the last word.** If an anticheat, a plugin or lag rejects a placement, the module reports it in chat. Insta Cart cannot retry, the arrow is already gone; Crossbow Cart retries the cart once and then gives up before wasting the crossbow bolt.
-- **No inventory management.** Items must be in the hotbar, and a crossbow must already be loaded.
+- **It breaks plants in the way.** Up to eight plants (grass, flowers, bushes) in the cart's cell and along the shot are clicked away each run; crops, torches, rails and anything that needs real mining time are left alone, and the spot is refused instead.
+- **It does not reorganise your inventory.** Stacks it swaps into the hotbar are returned when the run ends, and a crossbow must already be loaded.
 - **Enemy mode is not a prediction.** The spot is picked again the moment the bow is fully charged, but the cart still explodes where the player was at release - a step during the arrow's one or two tick flight is enough to dodge the blast.
 
 ## Verified

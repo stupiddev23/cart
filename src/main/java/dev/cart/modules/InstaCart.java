@@ -1,5 +1,6 @@
 package dev.cart.modules;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import dev.cart.CartAddon;
 import meteordevelopment.meteorclient.events.world.TickEvent;
 import meteordevelopment.orbit.EventHandler;
@@ -10,7 +11,8 @@ public class InstaCart extends CartModule {
             CartAddon.CATEGORY,
             "insta-cart",
             "Draws a Flame bow, releases it and drops a rail and TNT minecart where the arrow lands.",
-            true
+            true,
+            InputConstants.KEY_G
         );
     }
 

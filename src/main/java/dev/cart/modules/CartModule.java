@@ -2,6 +2,8 @@ package dev.cart.modules;
 
 import dev.cart.utils.ArrowPath;
 import dev.cart.utils.CartAim;
+import dev.cart.utils.CartClear;
+import dev.cart.utils.CartLoadout;
 import dev.cart.utils.CartPlacer;
 import dev.cart.utils.CartSpot;
 import dev.cart.utils.CartSpotFinder;
@@ -21,7 +23,9 @@ import meteordevelopment.meteorclient.utils.entity.TargetUtils;
 import meteordevelopment.meteorclient.utils.player.FindItemResult;
 import meteordevelopment.meteorclient.utils.player.InvUtils;
 import meteordevelopment.meteorclient.utils.player.Rotations;
+import meteordevelopment.meteorclient.utils.misc.Keybind;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -36,7 +40,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * Shared one-shot cart sequence.
@@ -63,6 +69,7 @@ public abstract class CartModule extends Module {
 
     /** Set once by the subclass constructor. */
     private boolean insta;
+    private final int defaultKey;
 
     private final SettingGroup sgGeneral = settings.getDefaultGroup();
     private final SettingGroup sgTarget = settings.createGroup("Target");
@@ -78,7 +85,7 @@ public abstract class CartModule extends Module {
 
     private final Setting<Boolean> swapBack = sgGeneral.add(new BoolSetting.Builder()
         .name("swap-back")
-        .description("Restores your selected hotbar slot after every item use.")
+        .description("Restores your selected hotbar slot after every item use. Stacks moved in from your inventory are always put back when the sequence ends.")
         .defaultValue(true)
         .build()
     );
@@ -94,7 +101,7 @@ public abstract class CartModule extends Module {
 
     private final Setting<TargetMode> targetMode = sgTarget.add(new EnumSetting.Builder<TargetMode>()
         .name("target")
-        .description("Enemy picks the best spot next to the closest player, Look uses the block you aim at.")
+        .description("Enemy picks the best spot next to the closest player, and falls back to the block under your crosshair when nobody is near. Look always uses the block you aim at.")
         .defaultValue(TargetMode.Enemy)
         .build()
     );
@@ -139,14 +146,18 @@ public abstract class CartModule extends Module {
     private CartSpot spot;
     private BlockPos firePos;
     private boolean holdingUseKey;
+    private CartLoadout loadout;
     private String spotError = "No cart spot found.";
     private int ticks;
     private int cartAttempts;
 
-    protected CartModule(Category category, String name, String description, boolean insta) {
+    protected CartModule(Category category, String name, String description, boolean insta, int defaultKey) {
         super(category, name, description);
 
         this.insta = insta;
+        this.defaultKey = defaultKey;
+
+        keybind.set(Keybind.fromKey(defaultKey));
     }
 
     @Override
@@ -157,6 +168,17 @@ public abstract class CartModule extends Module {
         ticks = 0;
         cartAttempts = 0;
         holdingUseKey = false;
+        loadout = new CartLoadout();
+    }
+
+    @Override
+    public Module fromTag(CompoundTag tag) {
+        super.fromTag(tag);
+
+        // A config saved before the default bind existed would otherwise leave the module unbound.
+        if (!keybind.isSet()) keybind.set(Keybind.fromKey(defaultKey));
+
+        return this;
     }
 
     @Override
@@ -174,7 +196,14 @@ public abstract class CartModule extends Module {
             if (mc.player != null && mc.player.isUsingItem()) mc.gameMode.releaseUsingItem(mc.player);
         }
 
-        if (mc.player != null && InvUtils.previousSlot != -1) InvUtils.swapBack();
+        if (mc.player != null) {
+            if (InvUtils.previousSlot != -1) InvUtils.swapBack();
+        } else {
+            // Leaving a world with a swap still pending would make the next run restore a stale slot.
+            InvUtils.previousSlot = -1;
+        }
+
+        if (loadout != null) loadout.restore();
     }
 
     /** Called from the subclass' {@link TickEvent.Pre} handler. */
@@ -228,6 +257,13 @@ public abstract class CartModule extends Module {
             fail(spotError);
             return;
         }
+
+        if (!acquire()) {
+            fail("Could not move the items you need into your hotbar.");
+            return;
+        }
+
+        if (insta) warnIfNoFlame();
 
         ticks = 0;
         cartAttempts = 0;
@@ -289,18 +325,35 @@ public abstract class CartModule extends Module {
             return;
         }
 
+        FindItemResult rail = loadout.ensure(Items.RAIL);
+        FindItemResult cart = loadout.ensure(Items.TNT_MINECART);
+
+        if (!rail.found()) {
+            fail("No rails left in your inventory.");
+            return;
+        }
+
+        if (!cart.found()) {
+            fail("No TNT minecarts left in your inventory.");
+            return;
+        }
+
         CartSpot target = spot;
         BlockPos support = target.supportPos();
         Vec3 hitVec = new Vec3(support.getX() + 0.5, support.getY() + 0.999, support.getZ() + 0.5);
 
         Runnable action = () -> {
-            if (!CartPlacer.placeRail(target, swapBack.get())) {
-                fail("No rails in your hotbar.");
+            // Grass and flowers in the rail cell or the arrow's path are clicked away first, after the
+            // rotation so the breaks go out with the view the server expects.
+            CartClear.clear(mc.player.getEyePosition(), target.aimPoint(), target.railPos());
+
+            if (!CartPlacer.placeRail(target, rail, swapBack.get())) {
+                fail("Could not place the rail.");
                 return;
             }
 
-            if (!CartPlacer.placeCart(target, swapBack.get())) {
-                fail("No TNT minecarts in your hotbar.");
+            if (!CartPlacer.placeCart(target, cart, swapBack.get())) {
+                fail("Could not place the cart.");
                 return;
             }
 
@@ -332,7 +385,9 @@ public abstract class CartModule extends Module {
             cartAttempts++;
             ticks = 0;
 
-            if (CartPlacer.placeCart(spot, swapBack.get())) {
+            FindItemResult cartItem = loadout.ensure(Items.TNT_MINECART);
+
+            if (cartItem.found() && CartPlacer.placeCart(spot, cartItem, swapBack.get())) {
                 if (swapBack.get()) InvUtils.swapBack();
                 return;
             }
@@ -374,15 +429,16 @@ public abstract class CartModule extends Module {
 
         firePos = fireSpot.firePos();
 
-        if (!InvUtils.findInHotbar(Items.FLINT_AND_STEEL).found()) {
-            fail("No flint and steel in your hotbar.");
+        FindItemResult flint = loadout.ensure(Items.FLINT_AND_STEEL);
+        if (!flint.found()) {
+            fail("No flint and steel in your inventory.");
             return;
         }
 
         Vec3 hitVec = fireSpot.hitVec();
 
         Runnable action = () -> {
-            CartPlacer.placeFire(fireSpot, swapBack.get());
+            CartPlacer.placeFire(fireSpot, flint, swapBack.get());
 
             if (swapBack.get()) InvUtils.swapBack();
         };
@@ -410,9 +466,9 @@ public abstract class CartModule extends Module {
             return;
         }
 
-        FindItemResult crossbow = InvUtils.findInHotbar(this::isLoadedCrossbow);
+        FindItemResult crossbow = loadout.ensure(this::isLoadedCrossbow);
         if (!crossbow.found()) {
-            fail("No loaded crossbow in your hotbar.");
+            fail("No loaded crossbow in your inventory.");
             return;
         }
 
@@ -438,9 +494,9 @@ public abstract class CartModule extends Module {
     //region Setup
 
     private void startDraw() {
-        FindItemResult bow = InvUtils.findInHotbar(Items.BOW);
+        FindItemResult bow = loadout.ensure(Items.BOW);
         if (!bow.found()) {
-            fail("No bow in your hotbar.");
+            fail("No bow in your inventory.");
             return;
         }
 
@@ -470,44 +526,72 @@ public abstract class CartModule extends Module {
         stage = Stage.DRAW;
     }
 
-    private String loadoutProblem() {
-        if (!InvUtils.findInHotbar(Items.RAIL).found()) return "No rails in your hotbar.";
-        if (!InvUtils.findInHotbar(Items.TNT_MINECART).found()) return "No TNT minecarts in your hotbar.";
+    /** One thing the sequence needs, with the message to show when it is missing. */
+    private record Requirement(String missing, Predicate<ItemStack> matches) {
+    }
+
+    /** Everything the sequence uses, so the presence check and the hotbar move cannot drift apart. */
+    private List<Requirement> requirements() {
+        List<Requirement> requirements = new ArrayList<>();
+
+        requirements.add(new Requirement("No rails in your inventory.", stack -> stack.is(Items.RAIL)));
+        requirements.add(new Requirement("No TNT minecarts in your inventory.", stack -> stack.is(Items.TNT_MINECART)));
 
         if (insta) {
-            FindItemResult bow = InvUtils.findInHotbar(Items.BOW);
-            if (!bow.found()) return "No bow in your hotbar.";
-            if (!hasArrows()) return "No arrows left to shoot.";
-
-            ItemStack bowStack = bow.isOffhand() ? mc.player.getOffhandItem() : mc.player.getInventory().getItem(bow.slot());
-            if (Utils.getEnchantmentLevel(bowStack, Enchantments.FLAME) == 0) {
-                warning("Your bow has no Flame enchantment, so the cart will not ignite.");
-            }
+            requirements.add(new Requirement("No bow in your inventory.", stack -> stack.is(Items.BOW)));
         } else {
-            if (!InvUtils.findInHotbar(this::isLoadedCrossbow).found()) return "No loaded crossbow in your hotbar.";
-            if (!InvUtils.findInHotbar(Items.FLINT_AND_STEEL).found()) return "No flint and steel in your hotbar.";
+            requirements.add(new Requirement("No loaded crossbow in your inventory.", this::isLoadedCrossbow));
+            requirements.add(new Requirement("No flint and steel in your inventory.", stack -> stack.is(Items.FLINT_AND_STEEL)));
         }
 
+        return requirements;
+    }
+
+    private String loadoutProblem() {
+        for (Requirement requirement : requirements()) {
+            if (!InvUtils.find(requirement.matches()).found()) return requirement.missing();
+        }
+
+        if (insta && !hasArrows()) return "No arrows left to shoot.";
+
         return null;
+    }
+
+    /** Puts one stack of everything the sequence uses into the hotbar, wherever it was in the inventory. */
+    private boolean acquire() {
+        for (Requirement requirement : requirements()) {
+            if (!loadout.ensure(requirement.matches()).found()) return false;
+        }
+
+        return true;
+    }
+
+    private void warnIfNoFlame() {
+        FindItemResult bow = loadout.ensure(Items.BOW);
+        if (!bow.found()) return;
+
+        ItemStack bowStack = mc.player.getInventory().getItem(bow.slot());
+        if (Utils.getEnchantmentLevel(bowStack, Enchantments.FLAME) == 0) {
+            warning("Your bow has no Flame enchantment, so the cart will not ignite.");
+        }
     }
 
     private CartSpot findSpot() {
         if (targetMode.get() == TargetMode.Enemy) {
             Player target = TargetUtils.getPlayerTarget(enemyRange.get(), SortPriority.LowestDistance);
 
-            if (target == null) {
-                spotError = "No player within enemy range.";
-                return null;
+            if (target != null) {
+                CartSpot found = CartSpotFinder.nearEntity(target, cartDistance.get(), placeRange.get(), selfDistance.get());
+                if (found == null) spotError = "No placeable spot next to " + target.getName().getString() + ".";
+                return found;
             }
 
-            CartSpot found = CartSpotFinder.nearEntity(target, cartDistance.get(), placeRange.get(), selfDistance.get());
-            if (found == null) spotError = "No placeable spot next to " + target.getName().getString() + ".";
-            return found;
+            // Nobody to cart: the block under the crosshair is used instead of failing.
         }
 
         CartSpot found = CartSpotFinder.fromCrosshair(placeRange.get(), selfDistance.get());
         if (found == null) {
-            spotError = "Look at the top of a solid block within reach with room for a rail and a cart.";
+            spotError = "Look at a solid block within reach with room for a rail and a cart.";
         }
 
         return found;
