@@ -99,10 +99,18 @@ public final class CartSpotFinder {
 
         // The sight ray is the expensive check, so it runs for the best ranked spots only, not every cell.
         List<Candidate> visible = new ArrayList<>();
+        int rays = 0;
 
         for (Candidate candidate : candidates) {
-            if (visible.size() >= MAX_SIGHT_CHECKS) break;
+            if (rays >= MAX_SIGHT_CHECKS) break;
+            rays++;
             if (hasLineOfSight(eye, candidate.spot())) visible.add(candidate);
+        }
+
+        // Nothing visible in the best few: check the rest, as the unbounded search did, so the budget
+        // can never hide the only spot that is actually in sight.
+        for (int i = rays; visible.isEmpty() && i < candidates.size(); i++) {
+            if (hasLineOfSight(eye, candidates.get(i).spot())) visible.add(candidates.get(i));
         }
 
         if (visible.isEmpty()) return null;
