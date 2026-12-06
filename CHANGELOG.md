@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2
+
+- **The action bind works immediately after joining a world or respawning.** A press in the first second used
+  to be dropped by the guard that stops a module saved as active from firing a cart when a world is joined.
+
 ## 1.2.1
 
 - **The action bind survives world changes.** It no longer stops working after leaving a world while the
