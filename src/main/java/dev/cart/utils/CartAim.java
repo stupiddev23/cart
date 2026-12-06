@@ -124,16 +124,16 @@ public final class CartAim {
             int steps = Math.max(1, (int) Math.ceil(length / 0.05));
             double stepLength = length / steps;
 
+            // Stop at the first tick that touches the cart, including a shot that only clips a corner.
+            double entry = segmentEntry(px, py, pz, x, y, z, cartBox);
+
             for (int i = 1; i <= steps; i++) {
                 double t = i / (double) steps;
+                if (entry >= 0 && t > entry) break;
+
                 double sx = px + dx * t;
                 double sy = py + dy * t;
                 double sz = pz + dz * t;
-
-                if (cartBox.contains(sx, sy, sz)) {
-                    if (current != null && contact > 0) cells.add(new PathCell(current, contact));
-                    return cells;
-                }
 
                 BlockPos cell = BlockPos.containing(sx, sy, sz);
 
@@ -144,6 +144,11 @@ public final class CartAim {
                 }
 
                 contact += stepLength;
+            }
+
+            if (entry >= 0) {
+                if (current != null && contact > 0) cells.add(new PathCell(current, contact));
+                return cells;
             }
         }
 
@@ -219,6 +224,11 @@ public final class CartAim {
 
     /** Slab test: does the tick's movement segment cross the cart's box? */
     private static boolean segmentHitsBox(double ax, double ay, double az, double bx, double by, double bz, AABB box) {
+        return segmentEntry(ax, ay, az, bx, by, bz, box) >= 0;
+    }
+
+    /** Where along the tick's segment the arrow enters the cart's box, or -1 when it misses it. */
+    private static double segmentEntry(double ax, double ay, double az, double bx, double by, double bz, AABB box) {
         double[] origin = {ax, ay, az};
         double[] delta = {bx - ax, by - ay, bz - az};
         double[] min = {box.minX, box.minY, box.minZ};
@@ -229,7 +239,7 @@ public final class CartAim {
 
         for (int axis = 0; axis < 3; axis++) {
             if (Math.abs(delta[axis]) < 1.0E-9) {
-                if (origin[axis] < min[axis] || origin[axis] > max[axis]) return false;
+                if (origin[axis] < min[axis] || origin[axis] > max[axis]) return -1;
                 continue;
             }
 
@@ -245,10 +255,10 @@ public final class CartAim {
             tMin = Math.max(tMin, t1);
             tMax = Math.min(tMax, t2);
 
-            if (tMin > tMax) return false;
+            if (tMin > tMax) return -1;
         }
 
-        return true;
+        return tMin;
     }
 
     private static double segmentDistanceSq(double ax, double ay, double az, double bx, double by, double bz, Vec3 point) {
