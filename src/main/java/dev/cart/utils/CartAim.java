@@ -1,7 +1,11 @@
 package dev.cart.utils;
 
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Arrow ballistics and look angles.
@@ -33,6 +37,10 @@ public final class CartAim {
 
     /** A look direction that puts the arrow through the cart. */
     public record Aim(double yaw, double pitch) {
+    }
+
+    /** A block the arrow flies through, and how far it travels inside it. */
+    public record PathCell(BlockPos pos, double contact) {
     }
 
     /**
@@ -70,6 +78,78 @@ public final class CartAim {
         }
 
         return new Aim(refined.yaw(), refined.pitch());
+    }
+
+    /**
+     * The blocks the arrow crosses before it enters the cart, in flight order. The last entry is the cell it
+     * leaves just before the cart, which is where fire has to go so the arrow is burning when it hits.
+     *
+     * <p>The path is the simulated one, not the straight line from the eyes: over a two or three tick flight
+     * the arrow drops below that line by enough to cross a different cell at an angle.
+     */
+    public static List<PathCell> pathCells(Vec3 eye, AABB cartBox, double speed, Vec3 motion, Aim aim) {
+        double[] velocity = velocity(aim.yaw(), aim.pitch(), speed);
+
+        velocity[0] += motion.x;
+        velocity[1] += motion.y;
+        velocity[2] += motion.z;
+
+        Vec3 from = eye.add(motion);
+        List<PathCell> cells = new ArrayList<>();
+        BlockPos current = null;
+        double contact = 0;
+
+        double x = from.x;
+        double y = from.y;
+        double z = from.z;
+
+        for (int tick = 1; tick <= MAX_TICKS + 2; tick++) {
+            double px = x;
+            double py = y;
+            double pz = z;
+
+            x += velocity[0];
+            y += velocity[1];
+            z += velocity[2];
+
+            velocity[0] *= DRAG;
+            velocity[1] *= DRAG;
+            velocity[2] *= DRAG;
+            velocity[1] -= GRAVITY;
+
+            double dx = x - px;
+            double dy = y - py;
+            double dz = z - pz;
+            double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            int steps = Math.max(1, (int) Math.ceil(length / 0.05));
+            double stepLength = length / steps;
+
+            for (int i = 1; i <= steps; i++) {
+                double t = i / (double) steps;
+                double sx = px + dx * t;
+                double sy = py + dy * t;
+                double sz = pz + dz * t;
+
+                if (cartBox.contains(sx, sy, sz)) {
+                    if (current != null && contact > 0) cells.add(new PathCell(current, contact));
+                    return cells;
+                }
+
+                BlockPos cell = BlockPos.containing(sx, sy, sz);
+
+                if (!cell.equals(current)) {
+                    if (current != null && contact > 0) cells.add(new PathCell(current, contact));
+                    current = cell;
+                    contact = 0;
+                }
+
+                contact += stepLength;
+            }
+        }
+
+        if (current != null && contact > 0) cells.add(new PathCell(current, contact));
+
+        return cells;
     }
 
     /** Absolute yaw (degrees) that points from {@code from} to {@code to}. */

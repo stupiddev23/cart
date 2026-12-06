@@ -17,6 +17,8 @@ import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
 import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Module;
+import meteordevelopment.meteorclient.systems.modules.Modules;
+import meteordevelopment.meteorclient.systems.modules.player.Reach;
 import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.utils.entity.SortPriority;
 import meteordevelopment.meteorclient.utils.entity.TargetUtils;
@@ -159,6 +161,7 @@ public abstract class CartModule extends Module {
     private int ticks;
     private int cartAttempts;
     private boolean fromAction;
+    private Vec3 lastPos;
 
     protected CartModule(Category category, String name, String description, boolean insta, int defaultKey) {
         super(category, name, description);
@@ -215,6 +218,9 @@ public abstract class CartModule extends Module {
             if (stage != Stage.IDLE) cleanup();
             return;
         }
+
+        // Before this tick's movement: the difference to it is the movement the server puts on the arrow.
+        lastPos = mc.player.position();
 
         switch (stage) {
             case PREPARE -> prepare();
@@ -292,12 +298,12 @@ public abstract class CartModule extends Module {
 
         spot = fresh;
 
-        CartAim.Aim aim = aimAt(spot, CartAim.BOW_SPEED);
+        CartAim.Aim aim = aimAt(spot, CartAim.BOW_SPEED, shotMotion(false));
 
         Runnable action = () -> {
             // The queued rotation was solved from the previous tick's movement. A landing or a jump start
             // changes the movement the server puts on the arrow, so solve again here and send this one.
-            rotateNow(aimAt(spot, CartAim.BOW_SPEED));
+            rotateNow(aimAt(spot, CartAim.BOW_SPEED, shotMotion(true)));
 
             releaseBow();
 
@@ -425,7 +431,11 @@ public abstract class CartModule extends Module {
             return;
         }
 
-        ArrowPath.FireSpot fireSpot = ArrowPath.fireSpot(spot, eye);
+        // The flame goes on the path the shot will actually fly: the arrow drops below the straight line to
+        // the cart, and at an angle that is a different cell from the one that line crosses.
+        Vec3 motion = shotMotion(false);
+        CartAim.Aim aim = aimAt(spot, CartAim.CROSSBOW_SPEED, motion);
+        ArrowPath.FireSpot fireSpot = ArrowPath.fireSpot(spot, arrowOrigin(), aim, CartAim.CROSSBOW_SPEED, motion);
         if (fireSpot == null) {
             fail("No room for fire in the arrow's path.");
             return;
@@ -476,11 +486,11 @@ public abstract class CartModule extends Module {
             return;
         }
 
-        CartAim.Aim aim = aimAt(spot, CartAim.CROSSBOW_SPEED);
+        CartAim.Aim aim = aimAt(spot, CartAim.CROSSBOW_SPEED, shotMotion(false));
 
         Runnable shot = () -> {
             // Same reason as the bow: the movement after the rotation can change on a landing or a jump.
-            rotateNow(aimAt(spot, CartAim.CROSSBOW_SPEED));
+            rotateNow(aimAt(spot, CartAim.CROSSBOW_SPEED, shotMotion(true)));
 
             if (!CartPlacer.useItem(crossbow, swapBack.get())) return;
 
@@ -585,7 +595,7 @@ public abstract class CartModule extends Module {
             Player target = TargetUtils.getPlayerTarget(enemyRange.get(), SortPriority.LowestDistance);
 
             if (target != null) {
-                CartSpot found = CartSpotFinder.nearEntity(target, cartDistance.get(), placeRange.get(), selfDistance.get());
+                CartSpot found = CartSpotFinder.nearEntity(target, cartDistance.get(), placeReach(), selfDistance.get());
                 if (found == null) spotError = "No placeable spot next to " + target.getName().getString() + ".";
                 return found;
             }
@@ -593,7 +603,7 @@ public abstract class CartModule extends Module {
             // Nobody to cart: the block under the crosshair is used instead of failing.
         }
 
-        CartSpot found = CartSpotFinder.fromCrosshair(placeRange.get(), selfDistance.get());
+        CartSpot found = CartSpotFinder.fromCrosshair(placeReach(), selfDistance.get());
         if (found == null) {
             spotError = "Look at a solid block within reach with room for a rail and a cart.";
         }
@@ -602,7 +612,7 @@ public abstract class CartModule extends Module {
     }
 
     private boolean spotStillValid() {
-        return spot != null && CartSpotFinder.isValid(spot.railPos(), placeRange.get(), selfDistance.get());
+        return spot != null && CartSpotFinder.isValid(spot.railPos(), placeReach(), selfDistance.get());
     }
 
     private void releaseBow() {
@@ -726,14 +736,32 @@ public abstract class CartModule extends Module {
         mc.getConnection().send(new ServerboundMovePlayerPacket.Rot(yaw, pitch, mc.player.onGround(), mc.player.horizontalCollision));
     }
 
-    /** Solves the shot for the cart, taking the movement the arrow inherits from us into account. */
-    private CartAim.Aim aimAt(CartSpot target, double speed) {
-        Vec3 motion = mc.player.getDeltaMovement();
+    /**
+     * The movement the arrow inherits. A fresh read is the position change of this tick, which is what the
+     * server sends on to the arrow; the client velocity differs on a landing, a jump or a step up.
+     */
+    private Vec3 shotMotion(boolean fresh) {
+        Vec3 motion = fresh && lastPos != null
+            ? mc.player.position().subtract(lastPos)
+            : mc.player.getDeltaMovement();
 
         // Vanilla only passes downward movement on when the shooter is not standing on the ground.
         if (mc.player.onGround()) motion = new Vec3(motion.x, 0, motion.z);
 
+        return motion;
+    }
+
+    /** Solves the shot for the cart, taking the movement the arrow inherits from us into account. */
+    private CartAim.Aim aimAt(CartSpot target, double speed, Vec3 motion) {
         return CartAim.solve(arrowOrigin(), target.cartBox(), speed, motion);
+    }
+
+    /** Placement range plus Meteor's Reach, since the server accepts the reach the client declares. */
+    private double placeReach() {
+        Reach reach = Modules.get().get(Reach.class);
+        double extra = reach == null ? 0 : reach.blockReach();
+
+        return placeRange.get() + extra;
     }
 
     //endregion

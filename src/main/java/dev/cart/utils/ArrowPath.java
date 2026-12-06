@@ -10,14 +10,18 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.List;
+
 import static meteordevelopment.meteorclient.MeteorClient.mc;
 
 /**
  * Where to put the fire for a crossbow cart.
  *
  * <p>An arrow ignites when it passes through fire, so the fire has to sit in the cell the arrow crosses just
- * before the cart. Fire is lit by clicking a block next to that cell, which is usually the block below it but
- * can be any neighbour when the flame is supported by a flammable block instead.
+ * before the cart. The cell is taken from the simulated arrow path rather than the straight line to the cart
+ * because the arrow drops below that line over its flight, and at an angle the two are different cells. Fire
+ * is lit by clicking a block next to the chosen cell, which is usually the block below it but can be any
+ * neighbour when the flame is supported by a flammable block instead.
  */
 public final class ArrowPath {
     /** A cell that can hold fire, plus the block and face to click with the flint and steel. */
@@ -30,31 +34,33 @@ public final class ArrowPath {
     private ArrowPath() {
     }
 
-    public static FireSpot fireSpot(CartSpot spot, Vec3 eye) {
+    /**
+     * @param eye    the arrow's spawn point
+     * @param aim    the solved shot, so the fire is placed on the path that shot will fly
+     * @param motion the shooter's movement, which the arrow inherits
+     */
+    public static FireSpot fireSpot(CartSpot spot, Vec3 eye, CartAim.Aim aim, double speed, Vec3 motion) {
         if (mc.level == null || mc.player == null) return null;
 
-        Vec3 target = spot.aimPoint();
-        Vec3 delta = target.subtract(eye);
-        double length = delta.length();
-        if (length < 1.0) return null;
-
-        Vec3 direction = delta.scale(1.0 / length);
         AABB playerBox = mc.player.getBoundingBox();
-        BlockPos previous = null;
+        List<CartAim.PathCell> cells = CartAim.pathCells(eye, spot.cartBox(), speed, motion, aim);
 
-        // Walk back from just before the cart so the first valid cell is the closest one in the path.
-        for (double distance = length - 0.6; distance >= 0.5; distance -= 0.1) {
-            BlockPos pos = BlockPos.containing(eye.add(direction.scale(distance)));
+        // Walk back from just before the cart so the first valid cell is the closest one on the path.
+        for (int i = cells.size() - 1; i >= 0; i--) {
+            CartAim.PathCell cell = cells.get(i);
 
-            if (pos.equals(spot.railPos()) || pos.equals(previous)) continue;
-            previous = pos;
+            // The cart's own cell holds the rail, so fire cannot go there.
+            if (cell.pos().equals(spot.railPos())) continue;
 
-            if (!canHoldFire(pos, playerBox)) continue;
+            // A cell the arrow only clips a corner of would not keep it burning until the cart.
+            if (cell.contact() < 0.2) continue;
 
-            BlockPos clicked = clickableNeighbour(pos);
+            if (!canHoldFire(cell.pos(), playerBox)) continue;
+
+            BlockPos clicked = clickableNeighbour(cell.pos());
             if (clicked == null) continue;
 
-            return new FireSpot(pos, clicked, faceTowards(clicked, pos));
+            return new FireSpot(cell.pos(), clicked, faceTowards(clicked, cell.pos()));
         }
 
         return null;

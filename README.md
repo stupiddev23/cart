@@ -1,6 +1,6 @@
 # Cart
 
-A [Meteor Client](https://meteorclient.com) addon that automates cart PvP. Two modules, one keybind each:
+A [Meteor Client](https://meteorclient.com) addon that automates cart PvP. Two modules, one action bind each:
 
 - **Insta Cart** (`insta-cart`) - draws a Flame bow, releases it at full charge and puts a rail and a TNT minecart where the arrow is going to land.
 - **Crossbow Cart** (`crossbow-cart`) - places a rail and a TNT minecart, lights a fire block in the arrow's path and shoots the cart with a loaded crossbow.
@@ -59,9 +59,9 @@ Everything is taken from anywhere in your inventory - hotbar, offhand or main in
 
 1. **Spot.** With `target` on **Enemy** (the default) it looks for the closest player, scans the blocks around their feet and picks the closest cell that has a sturdy block below it, room for a rail and a cart, no entity standing in it, line of sight from your eyes, that is both within reach and outside your `self-distance`, and prefers a spot whose arrow line is not blocked by a player or mob. Nobody in range is not a problem: it falls back to the block under your crosshair instead of failing. With **Look** it always uses the block you aim at: the rail goes into that cell, or on top of it when the block is solid. Insta Cart picks the spot again at the moment the bow reaches full charge, so a player who moved while you were drawing still gets carted where they are.
 2. **Clear.** Grass, flowers and bushes in the cart's cell or along the arrow's path are broken with a click before anything is placed, so a spot is never refused just because it is overgrown (at most eight plants per run; crops are left alone).
-3. **Aim.** The ballistic solver simulates real arrow physics (`velocity *= 0.99`, `velocity.y -= 0.05` per tick) and adds the movement the arrow inherits from you (`Projectile#shootFromRotation`), then only accepts a pitch whose tick segment actually crosses the cart's hitbox and centres it - so running, strafing and falling no longer throw the shot off. It is solved after the tick's movement, so landing and jumping on the shot tick cannot throw it off either. The bow is released one tick past full charge so a server clock a tick behind cannot turn the shot into a weaker 19 tick draw.
+3. **Aim.** The ballistic solver simulates real arrow physics (`velocity *= 0.99`, `velocity.y -= 0.05` per tick) and adds the movement the arrow inherits from you (`Projectile#shootFromRotation`, the position change of the tick it is released in, not the client velocity), then only accepts a pitch whose tick segment actually crosses the cart's hitbox and centres it - so running, strafing and falling no longer throw the shot off. It is solved after the tick's movement, so landing and jumping on the shot tick cannot throw it off either. The bow is released one tick past full charge so a server clock a tick behind cannot turn the shot into a weaker 19 tick draw.
 4. **Place.** The rail and the cart are placed in the same tick, with the cart packet pointing at the rail cell. A human needs two hotbar switches, two clicks and the reaction time after the shot; this does both in the tick the bow is released, which is what makes an insta cart possible at close range.
-5. **Crossbow.** Once the setup is confirmed by the server it puts fire in the cell the arrow crosses right before the cart (lit by clicking the block below it, or a neighbouring block when there is no floor), waits for the fire, then shoots the crossbow through the flame.
+5. **Crossbow.** Once the setup is confirmed by the server it puts fire in the cell the simulated arrow crosses just before the cart (lit by clicking the block below it, or a neighbouring block when there is no floor), waits for the fire, then shoots the crossbow through the flame. The cell comes from the arrow's real arc, not from the straight line to the cart, so the flame is on the path even when you shoot down at an angle.
 
 Rotations are sent to the server only (`rotate` on by default) and your player's own yaw is put back straight after each interaction.
 
@@ -72,7 +72,7 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 | `action-bind` | G / H | Runs the cart sequence immediately, without turning the module on |
 | `rotate` | on | Server-side rotate towards the spot and the shot |
 | `swap-back` | on | Restore your selected hotbar slot after each item use (stacks moved in from your inventory are always put back when the run ends) |
-| `place-range` | 4.5 | Max distance from your eyes to place the rail, cart and fire |
+| `place-range` | 4.5 | Max distance from your eyes to place the rail, cart and fire; Meteor's **Reach** adds its `extra-block-reach` while it is on |
 | `target` | Enemy | `Enemy` = next to the closest player, or your crosshair when nobody is near; `Look` = always the block you aim at |
 | `enemy-range` | 6.0 | How far to search for a player |
 | `cart-distance` | 2.0 | Max distance between the cart and the target |
@@ -92,4 +92,5 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 
 - Builds cleanly against `meteor-client` 26.3 / Minecraft 26.3 with Fabric Loom 1.18.4 (`./gradlew build`).
 - The ballistic solver was checked numerically against the vanilla arrow tick, including the movement the arrow inherits: standing, sprinting, strafing, falling, landing and jumping, bow and crossbow speeds, carts 1.5 to 4.5 blocks away and up to 3 blocks above or below your eyes - 744 of 744 shots land inside the minecart hitbox, where the 1.1.0 solver landed 272 of its 408.
+- The fire cell was checked with the same trajectory model over 2160 level and angled shots: every chosen cell is on the arrow's path, 2050 of them are within two cells of the cart (the rest are farther along the same path, which still ignites the arrow), and 494 of them are a different cell from the straight-line one the old code picked - those were the angled shots it missed.
 - Not tested in a running game - there is no Minecraft client in the build environment. Cart PvP timing in real fights (ping, anticheats, knockback) is the part you will have to try on a server.
