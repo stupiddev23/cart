@@ -1,8 +1,14 @@
 # Changelog
 
+## 1.3.6
+
+- **The spot pick only raycasts the spots it is likely to use.** Cells are ranked first and the sight ray runs
+  for the best eight instead of every cell, so a pick does at most eight level clips instead of dozens.
+- The solver speedup is quoted as measured (6.7-8x) instead of "about eight".
+
 ## 1.3.5
 
-- **The aim solver is about eight times faster.** It starts its search around the straight-line pitch and only
+- **The aim solver is about seven times faster (6.7-8x in repeated runs).** It starts its search around the straight-line pitch and only
   widens when that finds nothing, and refines pitch and yaw separately instead of scanning the whole pitch
   range and a full yaw-by-pitch grid: 14 µs a solve instead of 109 µs on a 120-shot mix, with the same hits.
 - **The spot search asks the level for entities once per pick instead of once per cell**, skips cells that are
