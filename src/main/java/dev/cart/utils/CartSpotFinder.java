@@ -120,10 +120,13 @@ public final class CartSpotFinder {
         CartSpot spot = new CartSpot(railPos);
         Vec3 eye = mc.player.getEyePosition();
 
-        // Vanilla takes any block within your block reach of the block's box, so the centre of the cell is
-        // both stricter than the server and stricter than your own crosshair pick.
-        AABB cell = new AABB(railPos);
-        if (cell.distanceToSqr(eye) > placeRange * placeRange) return false;
+        // Vanilla's own acceptance rule for a block interaction: your block reach around the block's box,
+        // plus one block of slack, for the rail cell and for the support the rail is clicked on.
+        if (!mc.player.isWithinBlockInteractionRange(railPos, 1.0)) return false;
+        if (!mc.player.isWithinBlockInteractionRange(railPos.below(), 1.0)) return false;
+
+        // The module's own cap, measured the same way vanilla measures the click.
+        if (new AABB(railPos).distanceToSqr(eye) > placeRange * placeRange) return false;
         if (selfDistance > 0 && mc.player.position().distanceTo(Vec3.atCenterOf(railPos)) < selfDistance) return false;
 
         return hasLineOfSight(eye, spot);

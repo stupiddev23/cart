@@ -158,6 +158,7 @@ public abstract class CartModule extends Module {
     private String spotError = "No cart spot found.";
     private int ticks;
     private int cartAttempts;
+    private int fireAttempts;
     private boolean fromAction;
     private Vec3 lastPos;
 
@@ -484,21 +485,48 @@ public abstract class CartModule extends Module {
             return;
         }
 
-        CartAim.Aim aim = aimAt(spot, CartAim.CROSSBOW_SPEED, shotMotion(false));
+        // The shot runs in the rotation callback, later in this tick, so everything it needs is captured
+        // here: the run is not cleaned up until after the crossbow is used.
+        CartSpot target = spot;
+        CartAim.Aim aim = aimAt(target, CartAim.CROSSBOW_SPEED, shotMotion(false));
 
         Runnable shot = () -> {
             // Same reason as the bow: the movement after the rotation can change on a landing or a jump.
-            rotateNow(aimAt(spot, CartAim.CROSSBOW_SPEED, shotMotion(true)));
+            Vec3 motion = shotMotion(true);
+            CartAim.Aim fresh = aimAt(target, CartAim.CROSSBOW_SPEED, motion);
 
-            if (!CartPlacer.useItem(crossbow, swapBack.get())) return;
+            // The flame was lit from the movement of the tick before. If the arc moved off it, light the
+            // cell the shot crosses now instead of firing a cart that cannot ignite.
+            if (firePos != null && !crosses(fresh, motion, target, firePos)) {
+                if (fireAttempts++ == 0) {
+                    stage = Stage.PLACE_FIRE;
+                    return;
+                }
 
-            if (swapBack.get()) InvUtils.swapBack();
+                fail("The flame is not on the arrow's path.");
+                return;
+            }
+
+            rotateNow(fresh);
+
+            if (CartPlacer.useItem(crossbow, swapBack.get())) {
+                if (swapBack.get()) InvUtils.swapBack();
+            }
+
+            stop();
         };
 
         if (rotate.get()) Rotations.rotate(aim.yaw(), aim.pitch(), ROTATION_PRIORITY, shot);
         else shot.run();
+    }
 
-        stop();
+    /** Whether the solved shot passes through the flame cell. */
+    private boolean crosses(CartAim.Aim aim, Vec3 motion, CartSpot target, BlockPos cell) {
+        for (CartAim.PathCell pathCell : CartAim.pathCells(arrowOrigin(), target.cartBox(), CartAim.CROSSBOW_SPEED, motion, aim)) {
+            if (pathCell.pos().equals(cell)) return true;
+        }
+
+        return false;
     }
 
     //endregion
@@ -685,6 +713,7 @@ public abstract class CartModule extends Module {
         stage = Stage.PREPARE;
         ticks = 0;
         cartAttempts = 0;
+        fireAttempts = 0;
         loadout = new CartLoadout();
         this.fromAction = fromAction;
     }
@@ -755,11 +784,12 @@ public abstract class CartModule extends Module {
     }
 
     /**
-     * The configured placement cap, but never less than the client's block reach: Meteor's Reach, or any
-     * other mod that extends it, is already part of {@code blockInteractionRange}.
+     * The configured placement cap, but never less than what vanilla lets you place within: your block
+     * reach plus the one block of slack the server gives an interaction. Meteor's Reach, or any other mod
+     * that extends it, is already part of {@code blockInteractionRange}.
      */
     private double placeReach() {
-        return Math.max(placeRange.get(), mc.player.blockInteractionRange());
+        return Math.max(placeRange.get(), mc.player.blockInteractionRange() + 1.0);
     }
 
     //endregion
