@@ -17,8 +17,6 @@ import meteordevelopment.meteorclient.settings.Setting;
 import meteordevelopment.meteorclient.settings.SettingGroup;
 import meteordevelopment.meteorclient.systems.modules.Category;
 import meteordevelopment.meteorclient.systems.modules.Module;
-import meteordevelopment.meteorclient.systems.modules.Modules;
-import meteordevelopment.meteorclient.systems.modules.player.Reach;
 import meteordevelopment.meteorclient.utils.Utils;
 import meteordevelopment.meteorclient.utils.entity.SortPriority;
 import meteordevelopment.meteorclient.utils.entity.TargetUtils;
@@ -595,7 +593,7 @@ public abstract class CartModule extends Module {
             Player target = TargetUtils.getPlayerTarget(enemyRange.get(), SortPriority.LowestDistance);
 
             if (target != null) {
-                CartSpot found = CartSpotFinder.nearEntity(target, cartDistance.get(), placeReach(), selfDistance.get());
+                CartSpot found = CartSpotFinder.nearEntity(target, cartDistance.get(), placeReach(), selfDistance.get(), insta ? CartAim.BOW_SPEED : CartAim.CROSSBOW_SPEED);
                 if (found == null) spotError = "No placeable spot next to " + target.getName().getString() + ".";
                 return found;
             }
@@ -756,12 +754,12 @@ public abstract class CartModule extends Module {
         return CartAim.solve(arrowOrigin(), target.cartBox(), speed, motion);
     }
 
-    /** Placement range plus Meteor's Reach, since the server accepts the reach the client declares. */
+    /**
+     * The configured placement cap, but never less than the client's block reach: Meteor's Reach, or any
+     * other mod that extends it, is already part of {@code blockInteractionRange}.
+     */
     private double placeReach() {
-        Reach reach = Modules.get().get(Reach.class);
-        double extra = reach == null ? 0 : reach.blockReach();
-
-        return placeRange.get() + extra;
+        return Math.max(placeRange.get(), mc.player.blockInteractionRange());
     }
 
     //endregion

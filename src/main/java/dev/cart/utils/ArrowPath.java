@@ -10,6 +10,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import static meteordevelopment.meteorclient.MeteorClient.mc;
@@ -44,9 +45,11 @@ public final class ArrowPath {
 
         AABB playerBox = mc.player.getBoundingBox();
         List<CartAim.PathCell> cells = CartAim.pathCells(eye, spot.cartBox(), speed, motion, aim);
+        List<CartAim.PathCell> candidates = new ArrayList<>();
 
-        // Walk back from just before the cart so the first valid cell is the closest one on the path.
-        for (int i = cells.size() - 1; i >= 0; i--) {
+        // The two cells nearest the cart: the one the arrow crosses deepest is the one that keeps it
+        // burning when it gets there.
+        for (int i = cells.size() - 1; i >= 0 && candidates.size() < 2; i--) {
             CartAim.PathCell cell = cells.get(i);
 
             // The cart's own cell holds the rail, so fire cannot go there.
@@ -58,12 +61,21 @@ public final class ArrowPath {
             if (!canHoldFire(cell.pos(), playerBox)) continue;
 
             BlockPos clicked = clickableNeighbour(cell.pos());
-            if (clicked == null) continue;
+            if (clicked == null || !mc.player.isWithinBlockInteractionRange(clicked, 1.0)) continue;
 
-            return new FireSpot(cell.pos(), clicked, faceTowards(clicked, cell.pos()));
+            candidates.add(cell);
         }
 
-        return null;
+        if (candidates.isEmpty()) return null;
+
+        CartAim.PathCell chosen = candidates.get(0);
+        for (CartAim.PathCell cell : candidates) {
+            if (cell.contact() > chosen.contact()) chosen = cell;
+        }
+
+        BlockPos clicked = clickableNeighbour(chosen.pos());
+
+        return new FireSpot(chosen.pos(), clicked, faceTowards(clicked, chosen.pos()));
     }
 
     private static boolean canHoldFire(BlockPos pos, AABB playerBox) {

@@ -72,7 +72,7 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 | `action-bind` | G / H | Runs the cart sequence immediately, without turning the module on |
 | `rotate` | on | Server-side rotate towards the spot and the shot |
 | `swap-back` | on | Restore your selected hotbar slot after each item use (stacks moved in from your inventory are always put back when the run ends) |
-| `place-range` | 4.5 | Max distance from your eyes to place the rail, cart and fire; Meteor's **Reach** adds its `extra-block-reach` while it is on |
+| `place-range` | 4.5 | Max distance from your eyes to the rail cell, measured to the block rather than its centre; never more than your own block reach, so Meteor's **Reach** extends it |
 | `target` | Enemy | `Enemy` = next to the closest player, or your crosshair when nobody is near; `Look` = always the block you aim at |
 | `enemy-range` | 6.0 | How far to search for a player |
 | `cart-distance` | 2.0 | Max distance between the cart and the target |
@@ -82,7 +82,8 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 ## Limits and warnings
 
 - **Carting hurts.** A TNT minecart explosion does not check who lit it. `self-distance` keeps the cart away from your feet, but at close range you will take damage - raise it if you keep popping your own totem.
-- **Line of sight is required.** If a block is between your eyes and the spot, the module refuses instead of wasting a cart.
+- **Line of sight is required.** If a block is between your eyes and the spot, the module refuses instead of wasting a cart. When it picks a spot next to a player it also checks the arrow's arc, not just the straight line, and prefers a spot the arc actually reaches.
+- **Reach is only as good as the server.** Meteor's Reach raises your block reach and the module places that far, but a server that does not take the client's reach (Meteor notes Paper does not) still rejects the placement.
 - **The server has the last word.** If an anticheat, a plugin or lag rejects a placement, the module reports it in chat. Insta Cart cannot retry, the arrow is already gone; Crossbow Cart retries the cart once and then gives up before wasting the crossbow bolt.
 - **It breaks plants in the way.** Up to eight plants (grass, flowers, bushes) in the cart's cell and along the shot are clicked away each run; crops, torches, rails and anything that needs real mining time are left alone, and the spot is refused instead.
 - **It does not reorganise your inventory.** Stacks it swaps into the hotbar are returned when the run ends, and a crossbow must already be loaded.

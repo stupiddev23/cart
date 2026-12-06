@@ -13,6 +13,10 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
 import static meteordevelopment.meteorclient.MeteorClient.mc;
 
 /**
@@ -54,15 +58,14 @@ public final class CartSpotFinder {
     }
 
     /** Finds the spot closest to the target that is also reachable and visible. */
-    public static CartSpot nearEntity(Entity target, double cartDistance, double placeRange, double selfDistance) {
+    public static CartSpot nearEntity(Entity target, double cartDistance, double placeRange, double selfDistance, double speed) {
         if (mc.level == null || mc.player == null) return null;
 
         BlockPos feet = BlockPos.containing(target.getX(), target.getY(), target.getZ());
         Vec3 targetCenter = new Vec3(target.getX(), target.getY() + target.getBbHeight() * 0.5, target.getZ());
         Vec3 eye = mc.player.getEyePosition();
 
-        CartSpot best = null;
-        double bestScore = Double.MAX_VALUE;
+        List<Candidate> candidates = new ArrayList<>();
 
         for (int dy = -1; dy <= 1; dy++) {
             for (int dx = -SEARCH_RADIUS; dx <= SEARCH_RADIUS; dx++) {
@@ -78,15 +81,24 @@ public final class CartSpotFinder {
                     // Prefer a cart whose arrow line does not pass through a player or mob, then the one
                     // closest to the target, then the one closest to us.
                     double score = (hasClearShot(eye, candidate) ? 0 : 100) + enemyDistance + center.distanceTo(eye) * 0.1;
-                    if (score < bestScore) {
-                        bestScore = score;
-                        best = candidate;
-                    }
+                    candidates.add(new Candidate(candidate, score));
                 }
             }
         }
 
-        return best;
+        candidates.sort(Comparator.comparingDouble(Candidate::score));
+
+        // A clear straight line says little about the arc the arrow actually flies, so the closest few
+        // spots are checked against the trajectory before one is picked.
+        for (int i = 0; i < Math.min(3, candidates.size()); i++) {
+            CartSpot candidate = candidates.get(i).spot();
+            if (hasClearPath(eye, candidate, speed, Vec3.ZERO)) return candidate;
+        }
+
+        return candidates.isEmpty() ? null : candidates.get(0).spot();
+    }
+
+    private record Candidate(CartSpot spot, double score) {
     }
 
     /** Whether a rail and the minecart on it can be placed in this cell. */
@@ -108,10 +120,47 @@ public final class CartSpotFinder {
         CartSpot spot = new CartSpot(railPos);
         Vec3 eye = mc.player.getEyePosition();
 
-        if (eye.distanceTo(Vec3.atCenterOf(railPos)) > placeRange) return false;
+        // Vanilla takes any block within your block reach of the block's box, so the centre of the cell is
+        // both stricter than the server and stricter than your own crosshair pick.
+        AABB cell = new AABB(railPos);
+        if (cell.distanceToSqr(eye) > placeRange * placeRange) return false;
         if (selfDistance > 0 && mc.player.position().distanceTo(Vec3.atCenterOf(railPos)) < selfDistance) return false;
 
         return hasLineOfSight(eye, spot);
+    }
+
+    /**
+     * Whether the arrow's own arc, rather than the straight line to the cart, reaches the cart without a
+     * block or a mob in the way.
+     */
+    public static boolean hasClearPath(Vec3 eye, CartSpot spot, double speed, Vec3 motion) {
+        if (mc.level == null || mc.player == null) return false;
+
+        Vec3 spawn = eye.add(0, -0.1, 0);
+        AABB box = spot.cartBox();
+        CartAim.Aim aim = CartAim.solve(spawn, box, speed, motion);
+        List<CartAim.PathCell> cells = CartAim.pathCells(spawn, box, speed, motion, aim);
+
+        for (CartAim.PathCell cell : cells) {
+            if (cell.pos().equals(spot.railPos())) continue;
+
+            BlockState state = mc.level.getBlockState(cell.pos());
+            if (!state.isAir() && !state.canBeReplaced() && !CartClear.isClearable(cell.pos())) return false;
+        }
+
+        AABB area = new AABB(eye, spot.aimPoint()).inflate(1.5);
+
+        for (Entity entity : mc.level.getEntities(mc.player, area)) {
+            if (entity == mc.player || !(entity instanceof LivingEntity) || !entity.isAlive() || entity.isSpectator()) continue;
+
+            AABB entityBox = entity.getBoundingBox().inflate(0.3);
+
+            for (CartAim.PathCell cell : cells) {
+                if (entityBox.intersects(new AABB(cell.pos()))) return false;
+            }
+        }
+
+        return true;
     }
 
     /**
