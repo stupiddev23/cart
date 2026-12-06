@@ -84,7 +84,7 @@ jobs:
           fi
 
       - name: Create the release
-        if: steps.check.outputs.exists == 'false'
+        if: steps.check.outputs.exists == 'false' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -97,7 +97,7 @@ jobs:
             --target "${{ github.sha }}"
 
       - name: Refresh the notes of the published release
-        if: steps.check.outputs.exists == 'true'
+        if: steps.check.outputs.exists == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
