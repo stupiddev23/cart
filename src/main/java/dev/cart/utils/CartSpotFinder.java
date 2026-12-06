@@ -153,7 +153,7 @@ public final class CartSpotFinder {
         for (Entity entity : mc.level.getEntities(mc.player, area)) {
             if (entity == mc.player || !(entity instanceof LivingEntity) || !entity.isAlive() || entity.isSpectator()) continue;
 
-            AABB entityBox = entity.getBoundingBox().inflate(0.3);
+            AABB entityBox = entity.getBoundingBox();
 
             for (CartAim.PathCell cell : cells) {
                 if (entityBox.intersects(new AABB(cell.pos()))) return false;
