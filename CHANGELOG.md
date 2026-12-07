@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.8
+
+- **A dropped item no longer blocks a cart spot.** The cached obstruction test now mirrors vanilla: only
+  building entities (minecarts, boats, falling blocks) count, as in 1.3.4, instead of every entity in the cell.
+- **The sight-ray budget matches the old spot choice.** A pick raycasts ranked cells until three are in sight
+  and checks exactly those against the arc, instead of a fixed eight.
+
 ## 1.3.7
 
 - **The sight-ray budget cannot hide the only visible spot.** If none of the best eight ranked cells is in
