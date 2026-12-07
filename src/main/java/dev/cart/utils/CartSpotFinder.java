@@ -195,10 +195,6 @@ public final class CartSpotFinder {
      * Whether the arrow's own arc, rather than the straight line to the cart, reaches the cart without a
      * block or a mob in the way.
      */
-    public static boolean hasClearPath(Vec3 eye, CartSpot spot, double speed, Vec3 motion) {
-        return hasClearPath(eye, spot, speed, motion, null);
-    }
-
     private static boolean hasClearPath(Vec3 eye, CartSpot spot, double speed, Vec3 motion, List<Entity> nearby) {
         if (mc.level == null || mc.player == null) return false;
 
@@ -213,8 +209,6 @@ public final class CartSpotFinder {
             BlockState state = mc.level.getBlockState(cell.pos());
             if (!state.isAir() && !state.canBeReplaced() && !CartClear.isClearable(cell.pos())) return false;
         }
-
-        if (nearby == null) nearby = mc.level.getEntities(mc.player, new AABB(eye, spot.aimPoint()).inflate(1.5));
 
         for (Entity entity : nearby) {
             if (entity == mc.player || !(entity instanceof LivingEntity) || !entity.isAlive() || entity.isSpectator()) continue;
@@ -233,16 +227,10 @@ public final class CartSpotFinder {
      * Whether an arrow from the eyes reaches the cart without hitting a player or mob first - an arrow that
      * clips somebody standing in front of the cart never explodes it.
      */
-    public static boolean hasClearShot(Vec3 eye, CartSpot spot) {
-        return hasClearShot(eye, spot, null);
-    }
-
     private static boolean hasClearShot(Vec3 eye, CartSpot spot, List<Entity> nearby) {
         if (mc.level == null || mc.player == null) return false;
 
         Vec3 aim = spot.aimPoint();
-
-        if (nearby == null) nearby = mc.level.getEntities(mc.player, new AABB(eye, aim).inflate(0.5));
 
         for (Entity entity : nearby) {
             if (entity == mc.player || !(entity instanceof LivingEntity) || !entity.isAlive() || entity.isSpectator()) continue;

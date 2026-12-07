@@ -24,7 +24,7 @@ Versions live in [`gradle/libs.versions.toml`](gradle/libs.versions.toml). Chang
 ./gradlew build
 ```
 
-The jar lands in `build/libs/cart-<version>.jar`, named after `mod-version` in the same file. Put it in `.minecraft/mods` next to `meteor-client`, with Fabric Loader and Java 25 installed. Delete any older `cart-*.jar` first: two jars with the same mod id stop the game from loading.
+The jar lands in `build/libs/cart-<version>.jar`, named after `mod-version` in the same file. Put it in `.minecraft/mods` next to `meteor-client`, with Fabric Loader and Java 25 installed. Delete any older `cart-*.jar` first: two jars with the same mod id stop the game from loading. On 1.3.5 to 1.3.7, take 1.3.8 or newer: those builds could reject a cart spot next to a dropped item.
 
 ## Bind a key
 
@@ -94,5 +94,5 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 - Builds cleanly against `meteor-client` 26.3 / Minecraft 26.3 with Fabric Loom 1.18.4 (`./gradlew build`).
 - The ballistic solver was checked numerically against the vanilla arrow tick, including the movement the arrow inherits: standing, sprinting, strafing, falling, landing and jumping, bow and crossbow speeds, carts 1.5 to 4.5 blocks away and up to 3 blocks above or below your eyes - 744 of 744 shots land inside the minecart hitbox, where the 1.1.0 solver landed 272 of its 408.
 - The fire cell was checked with the same trajectory model over 2160 level and angled shots: every chosen cell is on the arrow's path, 2052 of them are within two cells of the cart (the rest are farther along the same path, which still ignites the arrow), and 494 of them are a different cell from the straight-line one the old code picked - those were the angled shots it missed.
-- The aim solver was timed on a 120-shot mix (bow and crossbow speeds, 1.5 to 4.5 blocks, five movement states): 14 µs per solve after the performance pass, against 105 to 110 µs before (6.5 to 8 times faster in repeated runs), with the same hits. The spot search asks the level for entities once per pick instead of once per candidate cell, raycasts ranked cells only until three are in sight, and a module that is not running does no per-tick work.
+- The aim solver was timed on a 120-shot mix (bow and crossbow speeds, 1.5 to 4.5 blocks, five movement states): typically about 7.5 times faster after the performance pass (6.3 to 8.7 times across repeated runs), 14 µs per solve against 105 to 123 µs before, with the same hits on every check below. The spot search asks the level for entities once per pick instead of once per candidate cell, raycasts ranked cells only until three are in sight, and a module that is not running does no per-tick work.
 - Not tested in a running game - there is no Minecraft client in the build environment. Cart PvP timing in real fights (ping, anticheats, knockback) is the part you will have to try on a server.
