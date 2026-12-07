@@ -2,6 +2,7 @@ package dev.cart.utils;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -52,6 +53,33 @@ public final class CartShield {
     }
 
     private CartShield() {
+    }
+
+    /**
+     * Whether a block may be used for the shield, given the two lists: the blacklist always wins, an empty
+     * whitelist allows any block, and a filled one allows only what it lists.
+     *
+     * <p>No level is touched here, so the rule can be checked without a running game.
+     */
+    public static boolean allowed(Block block, List<Block> whitelist, List<Block> blacklist) {
+        if (blacklist.contains(block)) return false;
+
+        return whitelist.isEmpty() || whitelist.contains(block);
+    }
+
+    /**
+     * The first block the whitelist lists that is available and not blacklisted, or null. Availability is the
+     * caller's call, because it also depends on the inventory and the hotbar slot the block can reach.
+     *
+     * <p>No level is touched here either.
+     */
+    public static Block firstUsable(List<Block> whitelist, List<Block> blacklist, Predicate<Block> available) {
+        for (Block block : whitelist) {
+            if (!allowed(block, whitelist, blacklist)) continue;
+            if (available.test(block)) return block;
+        }
+
+        return null;
     }
 
     /**

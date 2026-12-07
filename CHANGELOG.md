@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- **New `shield-whitelist` and `shield-blacklist` settings.** The whitelist restricts the shield to the blocks
+  on it, tried in list order, so the first one it can place wins; the blacklist keeps blocks out and wins when
+  a block is on both lists. Both start empty, which means any full block, so the shield behaves as before until
+  you fill them in. Only blocks can go on a list, TNT is never offered or used, and a listed block that is not a
+  full block is ignored when the shield is placed.
+
 ## 1.4.0
 
 - **New `shield` setting on both modules.** With it on, a full block is placed between you and the cart in the

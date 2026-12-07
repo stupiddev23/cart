@@ -9,6 +9,7 @@ import dev.cart.utils.CartShield;
 import dev.cart.utils.CartSpot;
 import dev.cart.utils.CartSpotFinder;
 import dev.cart.utils.TargetMode;
+import meteordevelopment.meteorclient.settings.BlockListSetting;
 import meteordevelopment.meteorclient.settings.BoolSetting;
 import meteordevelopment.meteorclient.settings.DoubleSetting;
 import meteordevelopment.meteorclient.settings.EnumSetting;
@@ -41,6 +42,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.BaseRailBlock;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -145,8 +147,24 @@ public abstract class CartModule extends Module {
 
     private final Setting<Boolean> shield = sgSafety.add(new BoolSetting.Builder()
         .name("shield")
-        .description("Places a full block between you and the cart right after the arrow is fired, in the cell that cuts the most of the blast's sight rays to you. Uses a full block from your inventory.")
+        .description("Places a full block between you and the cart right after the arrow is fired, in the cell that cuts the most of the blast's sight rays to you. Uses a full block from your inventory that the shield lists allow.")
         .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<List<Block>> shieldWhitelist = sgSafety.add(new BlockListSetting.Builder()
+        .name("shield-whitelist")
+        .description("Only these blocks may be used for the shield, tried in list order: the first one it can place wins. Empty means any full block the blacklist allows.")
+        .defaultValue()
+        .filter(this::canShield)
+        .build()
+    );
+
+    private final Setting<List<Block>> shieldBlacklist = sgSafety.add(new BlockListSetting.Builder()
+        .name("shield-blacklist")
+        .description("Blocks the shield never uses, even when the whitelist lists them.")
+        .defaultValue()
+        .filter(this::canShield)
         .build()
     );
 
@@ -168,6 +186,7 @@ public abstract class CartModule extends Module {
     private int ticks;
     private int cartAttempts;
     private int fireAttempts;
+    private boolean shieldWarned;
     private boolean fromAction;
     private Vec3 lastPos;
 
@@ -285,8 +304,8 @@ public abstract class CartModule extends Module {
         // The shield is an extra, not a cart requirement: without a block the cart still fires, and the
         // warning says why nothing will be placed. It comes after acquire(), so a run that fails early does
         // not carry a message about a block.
-        if (shield.get() && !loadout.ensure(this::isShieldBlock).found()) {
-            warning("Shield is on but you have no full blocks, so no block will be placed.");
+        if (shield.get() && findShield() == null) {
+            warnShield("Shield is on but you have no block it may use, so no block will be placed.");
         }
 
         if (insta) warnIfNoFlame();
@@ -719,6 +738,14 @@ public abstract class CartModule extends Module {
         stop();
     }
 
+    /** One shield message per run, so a block lost after the first warning does not say it twice. */
+    private void warnShield(String message) {
+        if (shieldWarned) return;
+
+        shieldWarned = true;
+        warning(message);
+    }
+
     private void stop() {
         cleanup();
 
@@ -751,6 +778,7 @@ public abstract class CartModule extends Module {
         stage = Stage.IDLE;
         spot = null;
         firePos = null;
+        shieldWarned = false;
 
         // The bow is only released by vanilla while the use key is held, so a cancelled draw has to be
         // released here or the player stays slowed with the item in use.
@@ -833,7 +861,12 @@ public abstract class CartModule extends Module {
     private void placeShield(CartSpot target, CartAim.Aim aim, Vec3 motion, double speed) {
         if (!shield.get() || loadout == null) return;
 
-        FindItemResult blocks = loadout.ensure(this::isShieldBlock);
+        FindItemResult blocks = findShield();
+        if (blocks == null) {
+            warnShield("No shield block placed: the block is no longer in your inventory.");
+            return;
+        }
+
         ItemStack stack = stackIn(blocks);
         if (!(stack.getItem() instanceof BlockItem item)) return;
 
@@ -851,12 +884,58 @@ public abstract class CartModule extends Module {
         if (swapBack.get()) InvUtils.swapBack();
     }
 
-    /** A block that can be dropped into a cell as a blast shield: a full cube, and not live TNT. */
-    private boolean isShieldBlock(ItemStack stack) {
-        if (!(stack.getItem() instanceof BlockItem item)) return false;
-        if (stack.is(Items.TNT)) return false;
+    /**
+     * A block that may be used as the shield: a full cube, not live TNT, and allowed by the whitelist and
+     * blacklist. Every full block has the same shape, so the cell pick does not depend on which one is chosen.
+     */
+    private boolean shieldBlock(Block block) {
+        return CartShield.allowed(block, shieldWhitelist.get(), shieldBlacklist.get()) && shieldShape(block);
+    }
 
-        return item.getBlock().defaultBlockState().isCollisionShapeFullBlock(mc.level, mc.player.blockPosition());
+    /** A real block that is not live TNT: every shield block needs an item to be placed with. */
+    private static boolean shieldItem(Block block) {
+        return block != Blocks.TNT && block.asItem() != Items.AIR;
+    }
+
+    /** Whether the block is a full cube at the player's feet. Needs a loaded level. */
+    private boolean shieldCube(Block block) {
+        return block.defaultBlockState().isCollisionShapeFullBlock(mc.level, mc.player.blockPosition());
+    }
+
+    private boolean shieldShape(Block block) {
+        return shieldItem(block) && mc.level != null && mc.player != null && shieldCube(block);
+    }
+
+    /**
+     * The stack to place: the first block in `shield-whitelist` order that it can place, or with an empty
+     * whitelist the first full block in your inventory. Null when nothing may be used.
+     */
+    private FindItemResult findShield() {
+        if (loadout == null) return null;
+
+        List<Block> whitelist = shieldWhitelist.get();
+        if (whitelist.isEmpty()) {
+            FindItemResult any = loadout.ensure(stack -> stack.getItem() instanceof BlockItem item && shieldBlock(item.getBlock()));
+            return any.found() ? any : null;
+        }
+
+        // Availability goes through the loadout, so a listed block that cannot reach a hotbar slot is skipped
+        // instead of being chosen and then failing to place.
+        Block block = CartShield.firstUsable(whitelist, shieldBlacklist.get(),
+            candidate -> shieldShape(candidate) && loadout.ensure(stack -> stack.is(candidate.asItem())).found());
+        if (block == null) return null;
+
+        FindItemResult found = loadout.ensure(stack -> stack.is(block.asItem()));
+        return found.found() ? found : null;
+    }
+
+    /**
+     * What either block list may hold. The shape needs a loaded level, so without one only the item and TNT
+     * checks are applied; that only happens with the game menu open, and the block is checked again before it
+     * is placed.
+     */
+    private boolean canShield(Block block) {
+        return shieldItem(block) && (mc.level == null || mc.player == null || shieldCube(block));
     }
 
     /** The stack a {@link FindItemResult} points at. */
