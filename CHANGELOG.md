@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+
+- **New `shield` setting on both modules.** With it on, a full block is placed between you and the cart in the
+  tick the arrow is fired, so it is normally in the world before the cart explodes. The cell is the best of
+  those the arrow leaves clear, picked by how many of the blast's sight rays it cuts - the percentage vanilla
+  scales explosion damage by.
+- **The shield never takes the shot.** Every cell is checked against the arrow's own path first: one within a
+  tenth of a block of the shot is refused, because a block in its way stops the arrow and the cart never goes
+  off. When the shot crosses every cell that would help (most carts right next to you on the same level), no
+  block is placed instead of wasting one, and it says so in chat. It uses a full block from your inventory
+  (never TNT); without one the cart still fires, with a warning.
+
 ## 1.3.8
 
 - **A dropped item no longer blocks a cart spot.** The cached obstruction test now mirrors vanilla: only

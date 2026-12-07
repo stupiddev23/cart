@@ -5,6 +5,7 @@ import dev.cart.utils.CartAim;
 import dev.cart.utils.CartClear;
 import dev.cart.utils.CartLoadout;
 import dev.cart.utils.CartPlacer;
+import dev.cart.utils.CartShield;
 import dev.cart.utils.CartSpot;
 import dev.cart.utils.CartSpotFinder;
 import dev.cart.utils.TargetMode;
@@ -34,6 +35,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.vehicle.minecart.MinecartTNT;
 import net.minecraft.world.item.ArrowItem;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CrossbowItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -138,6 +140,13 @@ public abstract class CartModule extends Module {
         .defaultValue(2.0)
         .range(0.0, 8.0)
         .sliderRange(0.0, 6.0)
+        .build()
+    );
+
+    private final Setting<Boolean> shield = sgSafety.add(new BoolSetting.Builder()
+        .name("shield")
+        .description("Places a full block between you and the cart right after the arrow is fired, in the cell that cuts the most of the blast's sight rays to you. Uses a full block from your inventory.")
+        .defaultValue(false)
         .build()
     );
 
@@ -273,6 +282,13 @@ public abstract class CartModule extends Module {
             return;
         }
 
+        // The shield is an extra, not a cart requirement: without a block the cart still fires, and the
+        // warning says why nothing will be placed. It comes after acquire(), so a run that fails early does
+        // not carry a message about a block.
+        if (shield.get() && !loadout.ensure(this::isShieldBlock).found()) {
+            warning("Shield is on but you have no full blocks, so no block will be placed.");
+        }
+
         if (insta) warnIfNoFlame();
 
         ticks = 0;
@@ -306,12 +322,16 @@ public abstract class CartModule extends Module {
         Runnable action = () -> {
             // The queued rotation was solved from the previous tick's movement. A landing or a jump start
             // changes the movement the server puts on the arrow, so solve again here and send this one.
-            rotateNow(aimAt(target, CartAim.BOW_SPEED, releaseMotion()));
+            Vec3 motion = releaseMotion();
+            CartAim.Aim release = aimAt(target, CartAim.BOW_SPEED, motion);
+            rotateNow(release);
 
             releaseBow();
 
             // Same tick as the release: the cart has to exist before the arrow's first movement tick.
             placeSetup(false);
+
+            placeShield(target, release, motion, CartAim.BOW_SPEED);
         };
 
         if (rotate.get()) Rotations.rotate(aim.yaw(), aim.pitch(), ROTATION_PRIORITY, action);
@@ -516,6 +536,10 @@ public abstract class CartModule extends Module {
             if (CartPlacer.useItem(crossbow, swapBack.get())) {
                 if (swapBack.get()) InvUtils.swapBack();
             }
+
+            // Sent right after the crossbow packet, so it is normally in place for the blast, and checked
+            // against the arrow's path either way.
+            placeShield(target, fresh, motion, CartAim.CROSSBOW_SPEED);
 
             stop();
         };
@@ -756,10 +780,15 @@ public abstract class CartModule extends Module {
      * along an aim solved from the previous tick's movement.
      */
     private void rotateNow(CartAim.Aim aim) {
+        rotateNow(aim.yaw(), aim.pitch());
+    }
+
+    /** Sends a look direction now, after this tick's movement packet. */
+    private void rotateNow(double yawDeg, double pitchDeg) {
         if (!rotate.get()) return;
 
-        float yaw = (float) aim.yaw();
-        float pitch = (float) aim.pitch();
+        float yaw = (float) yawDeg;
+        float pitch = (float) pitchDeg;
 
         mc.player.setYRot(yaw);
         mc.player.setXRot(pitch);
@@ -793,6 +822,48 @@ public abstract class CartModule extends Module {
     /** Solves the shot for the cart, taking the movement the arrow inherits from us into account. */
     private CartAim.Aim aimAt(CartSpot target, double speed, Vec3 motion) {
         return CartAim.solve(arrowOrigin(), target.cartBox(), speed, motion);
+    }
+
+    /**
+     * Fills the cell between us and the cart that cuts the most of the blast's sight rays, in the same tick as
+     * the shot so the block is in the world before the arrow lands. Skipped when no cell can take a block
+     * without touching the arrow: a block in the shot's way would stop the arrow and the cart would never
+     * explode.
+     */
+    private void placeShield(CartSpot target, CartAim.Aim aim, Vec3 motion, double speed) {
+        if (!shield.get() || loadout == null) return;
+
+        FindItemResult blocks = loadout.ensure(this::isShieldBlock);
+        ItemStack stack = stackIn(blocks);
+        if (!(stack.getItem() instanceof BlockItem item)) return;
+
+        List<Vec3> flight = CartAim.flightPath(arrowOrigin(), target.cartBox(), speed, motion, aim);
+        CartShield.Spot spotToFill = CartShield.find(target, flight, item.getBlock().defaultBlockState());
+        if (spotToFill == null) {
+            warning("No shield block placed: no cell was usable.");
+            return;
+        }
+
+        // Look at the face being clicked, so the placement goes out with the view it belongs to.
+        rotateNow(Rotations.getYaw(spotToFill.hitVec()), Rotations.getPitch(spotToFill.hitVec()));
+        CartPlacer.placeBlock(spotToFill, blocks, swapBack.get());
+
+        if (swapBack.get()) InvUtils.swapBack();
+    }
+
+    /** A block that can be dropped into a cell as a blast shield: a full cube, and not live TNT. */
+    private boolean isShieldBlock(ItemStack stack) {
+        if (!(stack.getItem() instanceof BlockItem item)) return false;
+        if (stack.is(Items.TNT)) return false;
+
+        return item.getBlock().defaultBlockState().isCollisionShapeFullBlock(mc.level, mc.player.blockPosition());
+    }
+
+    /** The stack a {@link FindItemResult} points at. */
+    private ItemStack stackIn(FindItemResult item) {
+        if (!item.found()) return ItemStack.EMPTY;
+
+        return item.isOffhand() ? mc.player.getOffhandItem() : mc.player.getInventory().getItem(item.slot());
     }
 
     /**

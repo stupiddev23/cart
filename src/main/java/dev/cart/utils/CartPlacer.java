@@ -45,6 +45,13 @@ public final class CartPlacer {
         return interact(hit, flint, swapBack);
     }
 
+    /** Puts a block in the given cell by clicking the face it shares with its support block. */
+    public static boolean placeBlock(CartShield.Spot spot, FindItemResult block, boolean swapBack) {
+        BlockHitResult hit = new BlockHitResult(spot.hitVec(), spot.face(), spot.supportPos(), false);
+
+        return interact(hit, block, swapBack);
+    }
+
     public static boolean interact(BlockHitResult hit, FindItemResult item, boolean swapBack) {
         InteractionHand hand = select(item, swapBack);
         if (hand == null) return false;

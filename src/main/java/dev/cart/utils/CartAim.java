@@ -134,34 +134,18 @@ public final class CartAim {
      * the arrow drops below that line by enough to cross a different cell at an angle.
      */
     public static List<PathCell> pathCells(Vec3 eye, AABB cartBox, double speed, Vec3 motion, Aim aim) {
-        double[] velocity = velocity(aim.yaw(), aim.pitch(), speed);
-
-        velocity[0] += motion.x;
-        velocity[1] += motion.y;
-        velocity[2] += motion.z;
-
-        Vec3 from = eye.add(motion);
         List<PathCell> cells = new ArrayList<>();
         BlockPos current = null;
         double contact = 0;
 
-        double x = from.x;
-        double y = from.y;
-        double z = from.z;
+        for (Segment segment : segments(eye, cartBox, speed, motion, aim)) {
+            double px = segment.from().x;
+            double py = segment.from().y;
+            double pz = segment.from().z;
 
-        for (int tick = 1; tick <= MAX_TICKS + 2; tick++) {
-            double px = x;
-            double py = y;
-            double pz = z;
-
-            x += velocity[0];
-            y += velocity[1];
-            z += velocity[2];
-
-            velocity[0] *= DRAG;
-            velocity[1] *= DRAG;
-            velocity[2] *= DRAG;
-            velocity[1] -= GRAVITY;
+            double x = segment.to().x;
+            double y = segment.to().y;
+            double z = segment.to().z;
 
             double dx = x - px;
             double dy = y - py;
@@ -201,6 +185,52 @@ public final class CartAim {
         if (current != null && contact > 0) cells.add(new PathCell(current, contact));
 
         return cells;
+    }
+
+    /**
+     * Where the arrow is at each tick, from its spawn point to the tick it reaches the cart. Anything that
+     * has to stay out of the shot's way can clip against the segments between these points.
+     */
+    public static List<Vec3> flightPath(Vec3 eye, AABB cartBox, double speed, Vec3 motion, Aim aim) {
+        List<Segment> segments = segments(eye, cartBox, speed, motion, aim);
+        List<Vec3> points = new ArrayList<>(segments.size() + 1);
+
+        points.add(segments.get(0).from());
+        for (Segment segment : segments) points.add(segment.to());
+
+        return points;
+    }
+
+    /** The simulated tick movements, up to and including the one that enters the cart. */
+    private static List<Segment> segments(Vec3 eye, AABB cartBox, double speed, Vec3 motion, Aim aim) {
+        double[] velocity = velocity(aim.yaw(), aim.pitch(), speed);
+
+        velocity[0] += motion.x;
+        velocity[1] += motion.y;
+        velocity[2] += motion.z;
+
+        Vec3 from = eye.add(motion);
+        List<Segment> segments = new ArrayList<>();
+
+        for (int tick = 1; tick <= MAX_TICKS + 2; tick++) {
+            Vec3 to = from.add(velocity[0], velocity[1], velocity[2]);
+
+            velocity[0] *= DRAG;
+            velocity[1] *= DRAG;
+            velocity[2] *= DRAG;
+            velocity[1] -= GRAVITY;
+
+            segments.add(new Segment(from, to));
+
+            if (segmentEntry(from.x, from.y, from.z, to.x, to.y, to.z, cartBox) >= 0) break;
+
+            from = to;
+        }
+
+        return segments;
+    }
+
+    private record Segment(Vec3 from, Vec3 to) {
     }
 
     /** Absolute yaw (degrees) that points from {@code from} to {@code to}. */

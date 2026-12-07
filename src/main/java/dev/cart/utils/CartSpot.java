@@ -29,4 +29,9 @@ public record CartSpot(BlockPos railPos) {
     public BlockPos supportPos() {
         return railPos.below();
     }
+
+    /** Where the cart explodes: the minecart's own position, at the bottom of its hitbox. */
+    public Vec3 blastCenter() {
+        return new Vec3(railPos.getX() + 0.5, cartBox().minY, railPos.getZ() + 0.5);
+    }
 }
