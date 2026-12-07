@@ -12,6 +12,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,8 +30,8 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
 public final class CartSpotFinder {
     private static final int SEARCH_RADIUS = 2;
 
-    /** The sight ray is the expensive check, so only the best few ranked spots get one. */
-    private static final int MAX_SIGHT_CHECKS = 8;
+    /** How many visible spots are checked against the arrow's arc. */
+    private static final int MAX_ARC_CHECKS = 3;
 
     private CartSpotFinder() {
     }
@@ -97,29 +98,23 @@ public final class CartSpotFinder {
 
         candidates.sort(Comparator.comparingDouble(Candidate::score));
 
-        // The sight ray is the expensive check, so it runs for the best ranked spots only, not every cell.
+        // The sight ray is the expensive check. The rays stop as soon as the best three visible spots are
+        // known, which is the same set the unbounded search lead to its arc check, so a normal pick costs
+        // three clips instead of one per cell.
         List<Candidate> visible = new ArrayList<>();
-        int rays = 0;
 
         for (Candidate candidate : candidates) {
-            if (rays >= MAX_SIGHT_CHECKS) break;
-            rays++;
+            if (visible.size() >= MAX_ARC_CHECKS) break;
             if (hasLineOfSight(eye, candidate.spot())) visible.add(candidate);
-        }
-
-        // Nothing visible in the best few: check the rest, as the unbounded search did, so the budget
-        // can never hide the only spot that is actually in sight.
-        for (int i = rays; visible.isEmpty() && i < candidates.size(); i++) {
-            if (hasLineOfSight(eye, candidates.get(i).spot())) visible.add(candidates.get(i));
         }
 
         if (visible.isEmpty()) return null;
 
         // A clear straight line says little about the arc the arrow actually flies, so the closest few
         // spots are checked against the trajectory before one is picked.
-        for (int i = 0; i < Math.min(3, visible.size()); i++) {
-            CartSpot candidate = visible.get(i).spot();
-            if (hasClearPath(eye, candidate, speed, Vec3.ZERO, nearby)) return candidate;
+        for (Candidate candidate : visible) {
+            CartSpot spot = candidate.spot();
+            if (hasClearPath(eye, spot, speed, Vec3.ZERO, nearby)) return spot;
         }
 
         return visible.get(0).spot();
@@ -181,10 +176,16 @@ public final class CartSpotFinder {
 
     /** The level's unobstructed test, against an entity list the caller already has. */
     private static boolean isObstructed(List<Entity> nearby, BlockPos railPos) {
-        AABB shape = Blocks.RAIL.defaultBlockState().getCollisionShape(mc.level, railPos).bounds().move(railPos.getX(), railPos.getY(), railPos.getZ());
+        VoxelShape shape = Blocks.RAIL.defaultBlockState().getCollisionShape(mc.level, railPos);
+        if (shape.isEmpty()) return false;
 
+        AABB bounds = shape.bounds().move(railPos.getX(), railPos.getY(), railPos.getZ());
+
+        // Like vanilla, only building blocks obstruct a placement: a minecart, a boat or a falling block.
+        // A dropped item or an arrow lying in the cell does not count.
         for (Entity entity : nearby) {
-            if (!entity.isIgnoringBlockTriggers() && entity.getBoundingBox().intersects(shape)) return true;
+            if (entity.isRemoved() || !entity.blocksBuilding) continue;
+            if (entity.getBoundingBox().intersects(bounds)) return true;
         }
 
         return false;
