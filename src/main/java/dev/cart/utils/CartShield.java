@@ -56,30 +56,42 @@ public final class CartShield {
     }
 
     /**
-     * Whether a block may be used for the shield, given the two lists: the blacklist always wins, an empty
-     * whitelist allows any block, and a filled one allows only what it lists.
+     * Whether a block may be used for the shield under the selected mode. Only the selected list applies: in
+     * whitelist mode an empty whitelist allows any block and a filled one allows only what it lists, and the
+     * blacklist only matters in blacklist mode.
      *
      * <p>No level is touched here, so the rule can be checked without a running game.
      */
-    public static boolean allowed(Block block, List<Block> whitelist, List<Block> blacklist) {
-        if (blacklist.contains(block)) return false;
+    public static boolean allowed(Block block, ShieldMode mode, List<Block> whitelist, List<Block> blacklist) {
+        if (mode == ShieldMode.Blacklist) return !blacklist.contains(block);
 
         return whitelist.isEmpty() || whitelist.contains(block);
     }
 
     /**
-     * The first block the whitelist lists that is available and not blacklisted, or null. Availability is the
-     * caller's call, because it also depends on the inventory and the hotbar slot the block can reach.
+     * The first block of the whitelist that is available, or null. Whitelist mode picks in list order, so the
+     * caller only walks the list it wants to use; availability also depends on the inventory and the hotbar
+     * slot the block can reach, which is the caller's call.
      *
      * <p>No level is touched here either.
      */
-    public static Block firstUsable(List<Block> whitelist, List<Block> blacklist, Predicate<Block> available) {
+    public static Block firstUsable(List<Block> whitelist, Predicate<Block> available) {
         for (Block block : whitelist) {
-            if (!allowed(block, whitelist, blacklist)) continue;
             if (available.test(block)) return block;
         }
 
         return null;
+    }
+
+    /**
+     * The mode a config saved before the lists became a choice means. A blacklist with no whitelist used to
+     * mean "any full block except these", which is the blacklist mode; every other config keeps the default
+     * whitelist mode, where an empty list means any full block.
+     */
+    public static ShieldMode savedMode(List<Block> whitelist, List<Block> blacklist) {
+        if (whitelist.isEmpty() && !blacklist.isEmpty()) return ShieldMode.Blacklist;
+
+        return ShieldMode.Whitelist;
     }
 
     /**

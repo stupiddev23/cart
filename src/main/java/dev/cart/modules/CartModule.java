@@ -8,6 +8,7 @@ import dev.cart.utils.CartPlacer;
 import dev.cart.utils.CartShield;
 import dev.cart.utils.CartSpot;
 import dev.cart.utils.CartSpotFinder;
+import dev.cart.utils.ShieldMode;
 import dev.cart.utils.TargetMode;
 import meteordevelopment.meteorclient.settings.BlockListSetting;
 import meteordevelopment.meteorclient.settings.BoolSetting;
@@ -147,24 +148,33 @@ public abstract class CartModule extends Module {
 
     private final Setting<Boolean> shield = sgSafety.add(new BoolSetting.Builder()
         .name("shield")
-        .description("Places a full block between you and the cart right after the arrow is fired, in the cell that cuts the most of the blast's sight rays to you. Uses a full block from your inventory that the shield lists allow.")
+        .description("Places a full block between you and the cart right after the arrow is fired, in the cell that cuts the most of the blast's sight rays to you. Uses a full block from your inventory that the selected shield list allows.")
         .defaultValue(false)
+        .build()
+    );
+
+    private final Setting<ShieldMode> shieldMode = sgSafety.add(new EnumSetting.Builder<ShieldMode>()
+        .name("shield-mode")
+        .description("Which shield list decides the block: Whitelist places only a block on the whitelist, in list order; Blacklist places any full block that is not on the blacklist. Only the selected list applies.")
+        .defaultValue(ShieldMode.Whitelist)
         .build()
     );
 
     private final Setting<List<Block>> shieldWhitelist = sgSafety.add(new BlockListSetting.Builder()
         .name("shield-whitelist")
-        .description("Only these blocks may be used for the shield, tried in list order: the first one it can place wins. Empty means any full block the blacklist allows.")
+        .description("Only these blocks may be used for the shield, tried in list order: the first one it can place wins. Empty means any full block. Used when shield-mode is Whitelist.")
         .defaultValue()
         .filter(this::canShield)
+        .visible(() -> shieldMode.get() == ShieldMode.Whitelist)
         .build()
     );
 
     private final Setting<List<Block>> shieldBlacklist = sgSafety.add(new BlockListSetting.Builder()
         .name("shield-blacklist")
-        .description("Blocks the shield never uses, even when the whitelist lists them.")
+        .description("Blocks the shield never uses. Used when shield-mode is Blacklist.")
         .defaultValue()
         .filter(this::canShield)
+        .visible(() -> shieldMode.get() == ShieldMode.Blacklist)
         .build()
     );
 
@@ -217,7 +227,25 @@ public abstract class CartModule extends Module {
         // saved toggle bind on that key is dropped instead of toggling the module at the same time.
         if (keybind.isSet() && !keybind.hasMods() && keybind.getValue() == defaultKey) keybind.set(Keybind.none());
 
+        // Before 1.6.0 both shield lists applied at once. Configs from then carry no marker, and a blacklist
+        // with no whitelist meant "any full block except these" - the blacklist mode. Every other config
+        // opens in the default whitelist mode, where an empty list means any full block.
+        if (!tag.getBooleanOr("shield-mode-set", false)) {
+            shieldMode.set(CartShield.savedMode(shieldWhitelist.get(), shieldBlacklist.get()));
+        }
+
         return this;
+    }
+
+    @Override
+    public CompoundTag toTag() {
+        CompoundTag tag = super.toTag();
+
+        // Marks the config as written after the shield lists became a choice, so the migration above does not
+        // run again for a config whose mode is the default and therefore has nothing saved for it.
+        if (tag != null) tag.putBoolean("shield-mode-set", true);
+
+        return tag;
     }
 
     @Override
@@ -885,11 +913,11 @@ public abstract class CartModule extends Module {
     }
 
     /**
-     * A block that may be used as the shield: a full cube, not live TNT, and allowed by the whitelist and
-     * blacklist. Every full block has the same shape, so the cell pick does not depend on which one is chosen.
+     * A block that may be used as the shield: a full cube, not live TNT, and allowed by the selected list.
+     * Every full block has the same shape, so the cell pick does not depend on which one is chosen.
      */
     private boolean shieldBlock(Block block) {
-        return CartShield.allowed(block, shieldWhitelist.get(), shieldBlacklist.get()) && shieldShape(block);
+        return CartShield.allowed(block, shieldMode.get(), shieldWhitelist.get(), shieldBlacklist.get()) && shieldShape(block);
     }
 
     /** A real block that is not live TNT: every shield block needs an item to be placed with. */
@@ -907,13 +935,15 @@ public abstract class CartModule extends Module {
     }
 
     /**
-     * The stack to place: the first block in `shield-whitelist` order that it can place, or with an empty
-     * whitelist the first full block in your inventory. Null when nothing may be used.
+     * The stack to place. In whitelist mode it is the first listed block it can place, and an empty whitelist
+     * means the first allowed full block in your inventory; in blacklist mode it is the first full block in
+     * your inventory that is not listed. Null when nothing may be used.
      */
     private FindItemResult findShield() {
         if (loadout == null) return null;
 
-        List<Block> whitelist = shieldWhitelist.get();
+        List<Block> whitelist = shieldMode.get() == ShieldMode.Whitelist ? shieldWhitelist.get() : List.of();
+
         if (whitelist.isEmpty()) {
             FindItemResult any = loadout.ensure(stack -> stack.getItem() instanceof BlockItem item && shieldBlock(item.getBlock()));
             return any.found() ? any : null;
@@ -921,7 +951,7 @@ public abstract class CartModule extends Module {
 
         // Availability goes through the loadout, so a listed block that cannot reach a hotbar slot is skipped
         // instead of being chosen and then failing to place.
-        Block block = CartShield.firstUsable(whitelist, shieldBlacklist.get(),
+        Block block = CartShield.firstUsable(whitelist,
             candidate -> shieldShape(candidate) && loadout.ensure(stack -> stack.is(candidate.asItem())).found());
         if (block == null) return null;
 

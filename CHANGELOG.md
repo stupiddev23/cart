@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.6.0
+
+- **New `shield-mode` setting with a Whitelist / Blacklist drop-down.** The shield now uses one list at a time:
+  with **Whitelist** it places only a block on `shield-whitelist`, in list order, and with **Blacklist** it
+  places any full block that is not on `shield-blacklist`. The list you are not using is hidden in the settings,
+  so there is no longer any question of which one wins; it keeps its contents while hidden.
+- **A config from 1.5.0 keeps its meaning.** A saved config that had a blacklist but no whitelist opens in
+  Blacklist mode, and every other saved config opens in Whitelist mode, where an empty list still means any full
+  block. Configs written from now on remember the choice, so the migration never runs twice. A config that
+  filled both lists used to apply them together; it now uses the whitelist alone, so remove from the whitelist
+  any block you no longer want used.
+
 ## 1.5.0
 
 - **New `shield-whitelist` and `shield-blacklist` settings.** The whitelist restricts the shield to the blocks
