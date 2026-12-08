@@ -57,18 +57,18 @@ import java.util.function.Predicate;
  *
  * <p>A human cart is two hotbar switches, two clicks and a reaction after the shot. This works the spot and
  * the aim out before any packet is sent and does both placements in the tick the bow is released, so the
- * cart exists before the arrow's first movement tick.
+ * cart exists before the arrow's first movement tick. The crossbow places in the tick the action fires and
+ * sends the flame and the bolt together in the tick the cart is confirmed, so no stage waits for a round trip
+ * of its own.
  */
 public abstract class CartModule extends Module {
     private enum Stage {
         IDLE,
         PREPARE,
         DRAW,
-        PLACE_SETUP,
         WAIT_SETUP,
-        PLACE_FIRE,
-        WAIT_FIRE,
-        SHOOT
+        /** The bolt is queued for this tick's rotation callback, which ends the run. */
+        SHOOTING
     }
 
     private static final int ROTATION_PRIORITY = 100;
@@ -180,7 +180,7 @@ public abstract class CartModule extends Module {
 
     private final Setting<Integer> confirmTimeout = sgAdvanced.add(new IntSetting.Builder()
         .name("confirm-timeout")
-        .description("Ticks to wait for the server to confirm a placement before giving up.")
+        .description("Ticks to wait for the server to confirm the cart before giving up.")
         .defaultValue(20)
         .range(1, 100)
         .sliderRange(5, 40)
@@ -189,13 +189,11 @@ public abstract class CartModule extends Module {
 
     private Stage stage = Stage.IDLE;
     private CartSpot spot;
-    private BlockPos firePos;
     private boolean holdingUseKey;
     private CartLoadout loadout;
     private String spotError = "No cart spot found.";
     private int ticks;
     private int cartAttempts;
-    private int fireAttempts;
     private boolean shieldWarned;
     private boolean fromAction;
     private Vec3 lastPos;
@@ -282,16 +280,8 @@ public abstract class CartModule extends Module {
         switch (stage) {
             case PREPARE -> prepare();
             case DRAW -> draw();
-            case PLACE_SETUP -> {
-                placeSetup(true);
-
-                ticks = 0;
-                if (stage == Stage.PLACE_SETUP) stage = Stage.WAIT_SETUP;
-            }
             case WAIT_SETUP -> waitSetup();
-            case PLACE_FIRE -> placeFire();
-            case WAIT_FIRE -> waitFire();
-            case SHOOT -> shoot();
+            case SHOOTING -> waitShot();
             default -> {
             }
         }
@@ -341,8 +331,17 @@ public abstract class CartModule extends Module {
         ticks = 0;
         cartAttempts = 0;
 
-        if (insta) startDraw();
-        else stage = Stage.PLACE_SETUP;
+        if (insta) {
+            startDraw();
+            return;
+        }
+
+        // Crossbow: the rail and the cart go down in this tick. The flame and the bolt follow together in
+        // the tick the cart is confirmed - the flint packet is ordered before the crossbow packet, so the
+        // arrow leaves into fire. No stage waits for a round trip of its own.
+        if (!placeSetup(true)) return;
+
+        stage = Stage.WAIT_SETUP;
     }
 
     private void draw() {
@@ -376,9 +375,7 @@ public abstract class CartModule extends Module {
             releaseBow();
 
             // Same tick as the release: the cart has to exist before the arrow's first movement tick.
-            placeSetup(false);
-
-            placeShield(target, release, motion, CartAim.BOW_SPEED);
+            if (placeSetup(false)) placeShield(target, release, motion, CartAim.BOW_SPEED);
         };
 
         if (rotate.get()) Rotations.rotate(aim.yaw(), aim.pitch(), ROTATION_PRIORITY, action);
@@ -388,21 +385,19 @@ public abstract class CartModule extends Module {
         if (stage == Stage.DRAW) stage = Stage.WAIT_SETUP;
     }
 
-    private void placeSetup(boolean rotateToSpot) {
-        if (rotateToSpot) {
-            // Crossbow Cart places a tick after it was triggered, so the spot is picked again here.
-            CartSpot fresh = findSpot();
-            if (fresh == null) {
-                fail(spotError);
-                return;
-            }
-
-            spot = fresh;
-        }
-
+    /**
+     * Puts the rail and the cart down, both packets in this tick.
+     *
+     * <p>No rotation is queued here: Meteor runs one rotation callback per tick and the crossbow needs it
+     * for the bolt, so a placement look is sent straight to the server and the player's own camera is left
+     * alone. That also keeps the placement out of the tick's input, which reads the player's yaw.
+     *
+     * @param lookAtFace whether to send a look at the block the rail is clicked against
+     */
+    private boolean placeSetup(boolean lookAtFace) {
         if (!spotStillValid()) {
             fail("The cart spot is no longer valid.");
-            return;
+            return false;
         }
 
         FindItemResult rail = loadout.ensure(Items.RAIL);
@@ -410,41 +405,74 @@ public abstract class CartModule extends Module {
 
         if (!rail.found()) {
             fail("No rails left in your inventory.");
-            return;
+            return false;
         }
 
         if (!cart.found()) {
             fail("No TNT minecarts left in your inventory.");
-            return;
+            return false;
         }
 
         CartSpot target = spot;
-        BlockPos support = target.supportPos();
-        Vec3 hitVec = new Vec3(support.getX() + 0.5, support.getY() + 0.999, support.getZ() + 0.5);
 
-        Runnable action = () -> {
-            // Grass and flowers in the rail cell or the arrow's path are clicked away first, after the
-            // rotation so the breaks go out with the view the server expects.
-            CartClear.clear(mc.player.getEyePosition(), target.aimPoint(), target.railPos());
+        if (lookAtFace) {
+            BlockPos support = target.supportPos();
+            Vec3 hitVec = new Vec3(support.getX() + 0.5, support.getY() + 0.999, support.getZ() + 0.5);
 
-            if (!CartPlacer.placeRail(target, rail, swapBack.get())) {
-                fail("Could not place the rail.");
-                return;
-            }
-
-            if (!CartPlacer.placeCart(target, cart, swapBack.get())) {
-                fail("Could not place the cart.");
-                return;
-            }
-
-            if (swapBack.get()) InvUtils.swapBack();
-        };
-
-        if (rotateToSpot && rotate.get()) {
-            Rotations.rotate(Rotations.getYaw(hitVec), Rotations.getPitch(hitVec), ROTATION_PRIORITY, action);
-        } else {
-            action.run();
+            sendLook(Rotations.getYaw(hitVec), Rotations.getPitch(hitVec));
         }
+
+        // Grass and flowers in the rail cell or the arrow's path are clicked away first, after the look so
+        // the breaks go out with the view the server expects.
+        CartClear.clear(mc.player.getEyePosition(), target.aimPoint(), target.railPos());
+
+        if (!CartPlacer.placeRail(target, rail, swapBack.get())) {
+            fail("Could not place the rail.");
+            return false;
+        }
+
+        if (!CartPlacer.placeCart(target, cart, swapBack.get())) {
+            fail("Could not place the cart.");
+            return false;
+        }
+
+        if (swapBack.get()) InvUtils.swapBack();
+
+        return true;
+    }
+
+    /**
+     * Puts fire in the cell the shot crosses just before the cart, in the tick the bolt is fired.
+     *
+     * <p>The server applies the flint packet before the crossbow packet, so the flame is already lit for
+     * the arrow's first flight tick; waiting for the fire's own confirmation was a second round trip for a
+     * block that only has to exist a tick later.
+     */
+    private boolean lightFire(CartSpot target, CartAim.Aim aim, Vec3 motion) {
+        // The flame goes on the path the shot will actually fly: the arrow drops below the straight line to
+        // the cart, and at an angle that is a different cell from the one that line crosses.
+        ArrowPath.FireSpot fireSpot = ArrowPath.fireSpot(target, arrowOrigin(), aim, CartAim.CROSSBOW_SPEED, motion);
+        if (fireSpot == null) {
+            fail("No room for fire in the arrow's path.");
+            return false;
+        }
+
+        FindItemResult flint = loadout.ensure(Items.FLINT_AND_STEEL);
+        if (!flint.found()) {
+            fail("No flint and steel in your inventory.");
+            return false;
+        }
+
+        sendLook(Rotations.getYaw(fireSpot.hitVec()), Rotations.getPitch(fireSpot.hitVec()));
+
+        if (!CartPlacer.placeFire(fireSpot, flint, swapBack.get())) {
+            fail("Could not light the fire.");
+            return false;
+        }
+
+        if (swapBack.get()) InvUtils.swapBack();
+
+        return true;
     }
 
     private void waitSetup() {
@@ -453,7 +481,11 @@ public abstract class CartModule extends Module {
         boolean cart = hasCart(railPos);
 
         if (rail && cart) {
-            afterSetup();
+            // The arrow is already in the air for an insta cart. The crossbow fires in this tick, with the
+            // flame going down just before the bolt, so the shot does not wait for a second round trip.
+            if (insta) stop();
+            else fireCrossbow();
+
             return;
         }
 
@@ -481,78 +513,18 @@ public abstract class CartModule extends Module {
         }
     }
 
-    private void afterSetup() {
-        ticks = 0;
-        cartAttempts = 0;
-
-        if (insta) stop();
-        else stage = Stage.PLACE_FIRE;
-    }
-
-    private void placeFire() {
-        if (spot == null || !isRail(spot.railPos()) || !hasCart(spot.railPos())) {
-            fail("The cart disappeared before the shot.");
-            return;
-        }
-
-        Vec3 eye = mc.player.getEyePosition();
-        if (!CartSpotFinder.hasLineOfSight(eye, spot)) {
-            fail("The cart is no longer visible.");
-            return;
-        }
-
-        // The flame goes on the path the shot will actually fly: the arrow drops below the straight line to
-        // the cart, and at an angle that is a different cell from the one that line crosses.
-        Vec3 motion = shotMotion(false);
-        CartAim.Aim aim = aimAt(spot, CartAim.CROSSBOW_SPEED, motion);
-        ArrowPath.FireSpot fireSpot = ArrowPath.fireSpot(spot, arrowOrigin(), aim, CartAim.CROSSBOW_SPEED, motion);
-        if (fireSpot == null) {
-            fail("No room for fire in the arrow's path.");
-            return;
-        }
-
-        firePos = fireSpot.firePos();
-
-        FindItemResult flint = loadout.ensure(Items.FLINT_AND_STEEL);
-        if (!flint.found()) {
-            fail("No flint and steel in your inventory.");
-            return;
-        }
-
-        Vec3 hitVec = fireSpot.hitVec();
-
-        Runnable action = () -> {
-            CartPlacer.placeFire(fireSpot, flint, swapBack.get());
-
-            if (swapBack.get()) InvUtils.swapBack();
-        };
-
-        if (rotate.get()) Rotations.rotate(Rotations.getYaw(hitVec), Rotations.getPitch(hitVec), ROTATION_PRIORITY, action);
-        else action.run();
-
-        ticks = 0;
-        stage = Stage.WAIT_FIRE;
-    }
-
-    private void waitFire() {
-        if (firePos != null && mc.level.getBlockState(firePos).getBlock() == Blocks.FIRE) {
-            ticks = 0;
-            stage = Stage.SHOOT;
-            return;
-        }
-
-        if (ticks++ >= confirmTimeout.get()) fail("The server did not confirm the fire placement.");
-    }
-
-    private void shoot() {
-        if (spot == null) {
-            stop();
-            return;
-        }
-
+    /** Fires the loaded crossbow at the cart, using the one rotation callback this tick has. */
+    private void fireCrossbow() {
         FindItemResult crossbow = loadout.ensure(this::isLoadedCrossbow);
         if (!crossbow.found()) {
             fail("No loaded crossbow in your inventory.");
+            return;
+        }
+
+        // The cart is still visible from the eyes. The spot search checked this a tick ago, but a block
+        // that appeared since would stop the bolt, so it is checked again before the bolt is spent.
+        if (!CartSpotFinder.hasLineOfSight(mc.player.getEyePosition(), spot)) {
+            fail("The cart is no longer visible.");
             return;
         }
 
@@ -566,17 +538,10 @@ public abstract class CartModule extends Module {
             Vec3 motion = releaseMotion();
             CartAim.Aim fresh = aimAt(target, CartAim.CROSSBOW_SPEED, motion);
 
-            // The flame was lit from the movement of the tick before. If the arc moved off it, light the
-            // cell the shot crosses now instead of firing a cart that cannot ignite.
-            if (firePos != null && !crosses(fresh, motion, target, firePos)) {
-                if (fireAttempts++ == 0) {
-                    stage = Stage.PLACE_FIRE;
-                    return;
-                }
-
-                fail("The flame is not on the arrow's path.");
-                return;
-            }
+            // The flame goes down first, in this tick and solved from this tick's movement, so it is the
+            // cell this exact shot crosses. Its packet is applied before the bolt, so the arrow leaves
+            // into fire without the sequence waiting for the block to be confirmed.
+            if (!lightFire(target, fresh, motion)) return;
 
             rotateNow(fresh);
 
@@ -591,17 +556,27 @@ public abstract class CartModule extends Module {
             stop();
         };
 
+        // A run that somehow misses its callback must not fire again next tick. waitShot() cleans it up.
+        ticks = 0;
+        stage = Stage.SHOOTING;
+
         if (rotate.get()) Rotations.rotate(aim.yaw(), aim.pitch(), ROTATION_PRIORITY, shot);
         else shot.run();
     }
 
-    /** Whether the solved shot passes through the flame cell. */
-    private boolean crosses(CartAim.Aim aim, Vec3 motion, CartSpot target, BlockPos cell) {
-        for (CartAim.PathCell pathCell : CartAim.pathCells(arrowOrigin(), target.cartBox(), CartAim.CROSSBOW_SPEED, motion, aim)) {
-            if (pathCell.pos().equals(cell)) return true;
-        }
+    /**
+     * The bolt runs in this tick's rotation callback, so by the next tick it has either fired or the
+     * callback never ran - a camera that is not the player, for example. The run is finished here instead
+     * of leaving its items swapped into the hotbar.
+     */
+    private void waitShot() {
+        // A paused world sends no movement packet, so the callback cannot run until it is resumed.
+        if (mc.isPaused()) return;
 
-        return false;
+        if (ticks++ < 1) return;
+
+        warning("The shot did not run, so no bolt was fired.");
+        stop();
     }
 
     //endregion
@@ -796,7 +771,6 @@ public abstract class CartModule extends Module {
         stage = Stage.PREPARE;
         ticks = 0;
         cartAttempts = 0;
-        fireAttempts = 0;
         loadout = new CartLoadout();
         this.fromAction = fromAction;
     }
@@ -805,7 +779,6 @@ public abstract class CartModule extends Module {
     private void cleanup() {
         stage = Stage.IDLE;
         spot = null;
-        firePos = null;
         shieldWarned = false;
 
         // The bow is only released by vanilla while the use key is held, so a cancelled draw has to be
@@ -831,6 +804,19 @@ public abstract class CartModule extends Module {
     }
 
     /**
+     * Sends a look direction to the server now, without turning the player: the camera rotation is only
+     * safe after the tick's own input has run, and the placements go out at the head of the tick. The
+     * packet is what the click is validated with, so the camera does not have to move.
+     */
+    private void sendLook(double yawDeg, double pitchDeg) {
+        if (!rotate.get()) return;
+
+        mc.getConnection().send(new ServerboundMovePlayerPacket.Rot(
+            (float) yawDeg, (float) pitchDeg, mc.player.onGround(), mc.player.horizontalCollision
+        ));
+    }
+
+    /**
      * Sends the solved look direction now, after this tick's movement packet. Meteor's rotation API sends
      * its rotation before the movement, so on a landing or a jump start the server would otherwise shoot
      * along an aim solved from the previous tick's movement.
@@ -839,17 +825,14 @@ public abstract class CartModule extends Module {
         rotateNow(aim.yaw(), aim.pitch());
     }
 
-    /** Sends a look direction now, after this tick's movement packet. */
+    /** Turns the player and sends the look, after this tick's movement packet. */
     private void rotateNow(double yawDeg, double pitchDeg) {
         if (!rotate.get()) return;
 
-        float yaw = (float) yawDeg;
-        float pitch = (float) pitchDeg;
+        mc.player.setYRot((float) yawDeg);
+        mc.player.setXRot((float) pitchDeg);
 
-        mc.player.setYRot(yaw);
-        mc.player.setXRot(pitch);
-
-        mc.getConnection().send(new ServerboundMovePlayerPacket.Rot(yaw, pitch, mc.player.onGround(), mc.player.horizontalCollision));
+        sendLook(yawDeg, pitchDeg);
     }
 
     /**

@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.7.0
+
+- **Crossbow Cart is about a round trip faster.** The rail and the cart are placed in the tick the action fires
+  instead of one stage and one confirmation later, and the crossbow fires in the tick the cart is confirmed
+  instead of waiting another tick and then waiting again for the flame. A run now needs the placement tick and
+  the confirmation tick, where it needed at least six ticks and two round trips.
+- **The flame no longer gets its own round trip, or its own tick.** It is lit in the shot tick, immediately
+  before the crossbow packet, so the server applies it first and the arrow leaves into fire. Solving it from
+  the release tick's movement means it is always the cell that exact shot crosses.
+- **The placements no longer turn your camera.** Their look directions go straight to the server, which keeps
+  the player's own yaw out of the tick's movement and leaves Meteor's one rotation callback for the shot.
+- The cart is still confirmed before the bolt is spent, so a rejected rail or cart does not cost a crossbow bolt.
+  The flame is sent unconfirmed in the shot tick, so a rejected flame is not reported and the bolt is spent.
+
 ## 1.6.0
 
 - **New `shield-mode` setting with a Whitelist / Blacklist drop-down.** The shield now uses one list at a time:
