@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.7.1
+
+- **The shield now goes down after the arrow has passed when it cannot go down before it.** The arrow crosses the
+  cells next to you on its first tick, so a block there would stop it and the cart would never explode; the old
+  code gave up in that case, which was a third of the open-field cases (76 of 216). The block now goes down on the
+  next tick instead: in the normal packet order the arrow is past those cells by then, and a cart more than a tick
+  away still explodes after the block is in the world. A server running well under 20 TPS can handle the shot and
+  the block in one tick, and then the arrow meets the block and the cart does not explode - safe, but a wasted cart. On the same 216 geometries 140 carts place in the shot tick, 48 place a tick later, and
+  28 are too close for either.
+- **The shield says what it did.** A placed block is reported with its cell and the share of the blast's sight rays
+  it covers, and every way it can fail - no block it may use, no cell clear of the arrow, a block that could not be
+  placed, a click the game did not accept, a run that ends with one still waiting - says which step stopped it. The
+  old code only spoke when it had no block or no cell at all: a click that did not go through was never checked, and
+  a block that did go down was never reported, so a shield you could not see left no trace in chat either way.
+- **The placement is checked after the click, and the cart after a late block.** The block state at the chosen cell
+  is read back, so a click the game refused is reported instead of counting as a shield that is there. A block that
+  went down after the arrow's first tick is followed by four ticks of watching the cart: if it is still standing, the
+  module says so, because that is what a bolt stopped on the shield block looks like.
+- The tick-after attempt only checks the part of the flight the arrow has left to fly, not the part it has already
+  flown, and it needs a hit at least two ticks out so there is a tick left to place the block in.
+
 ## 1.7.0
 
 - **Crossbow Cart is about a round trip faster.** The rail and the cart are placed in the tick the action fires

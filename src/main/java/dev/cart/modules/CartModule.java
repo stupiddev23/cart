@@ -68,7 +68,38 @@ public abstract class CartModule extends Module {
         DRAW,
         WAIT_SETUP,
         /** The bolt is queued for this tick's rotation callback, which ends the run. */
-        SHOOTING
+        SHOOTING,
+        /** The shield waits for the tick after the shot, when the arrow has left the cells next to us. */
+        SHIELD,
+        /** A late shield is down; the blast gets a few ticks and then the cart says whether it went with it. */
+        SHIELD_CHECK
+    }
+
+    /** Why a shield attempt left no block behind. */
+    private enum ShieldProblem {
+        NONE,
+        NO_BLOCK,
+        NO_CELL,
+        NOT_PLACED,
+        NOT_ACCEPTED
+    }
+
+    /** What one shield attempt did, or the step that stopped it. */
+    private record ShieldAttempt(ShieldProblem problem, BlockPos cell, int rays, int of, int ticks) {
+        static ShieldAttempt placed(BlockPos cell, int rays, int of, int ticks) {
+            return new ShieldAttempt(ShieldProblem.NONE, cell, rays, of, ticks);
+        }
+
+        static ShieldAttempt failed(ShieldProblem problem, int ticks) {
+            return new ShieldAttempt(problem, null, 0, 0, ticks);
+        }
+    }
+
+    /**
+     * A shield placement waiting for the tick after the shot, when the arrow has left the cells next to us.
+     * The origin is the one the shot was solved from, so the retry checks the arrow's real remaining path.
+     */
+    private record ShieldRequest(CartSpot target, CartAim.Aim aim, Vec3 motion, double speed, Vec3 origin) {
     }
 
     private static final int ROTATION_PRIORITY = 100;
@@ -78,6 +109,10 @@ public abstract class CartModule extends Module {
     private static final int BOW_FULL_CHARGE = 21;
 
     private static final int INSTA_CONFIRM_LIMIT = 10;
+
+    // Ticks after a late shield before the cart is checked: long enough for the arrow to land and the blast
+    // to take the minecart with it.
+    private static final int SHIELD_CHECK_TICKS = 4;
 
     /** Set once by the subclass constructor. */
     private boolean insta;
@@ -195,6 +230,8 @@ public abstract class CartModule extends Module {
     private int ticks;
     private int cartAttempts;
     private boolean shieldWarned;
+    private ShieldRequest pendingShield;
+    private boolean lateShield;
     private boolean fromAction;
     private Vec3 lastPos;
 
@@ -282,6 +319,8 @@ public abstract class CartModule extends Module {
             case DRAW -> draw();
             case WAIT_SETUP -> waitSetup();
             case SHOOTING -> waitShot();
+            case SHIELD -> placePendingShield();
+            case SHIELD_CHECK -> checkCart();
             default -> {
             }
         }
@@ -374,8 +413,13 @@ public abstract class CartModule extends Module {
 
             releaseBow();
 
-            // Same tick as the release: the cart has to exist before the arrow's first movement tick.
-            if (placeSetup(false)) placeShield(target, release, motion, CartAim.BOW_SPEED);
+            // Same tick as the release: the cart has to exist before the arrow's first movement tick. A block
+            // that has to wait for that tick goes down on the next one; the run still has to confirm the cart.
+            if (placeSetup(false)) {
+                placeShield(target, release, motion, CartAim.BOW_SPEED);
+
+                if (pendingShield != null) stage = Stage.SHIELD;
+            }
         };
 
         if (rotate.get()) Rotations.rotate(aim.yaw(), aim.pitch(), ROTATION_PRIORITY, action);
@@ -483,9 +527,21 @@ public abstract class CartModule extends Module {
         if (rail && cart) {
             // The arrow is already in the air for an insta cart. The crossbow fires in this tick, with the
             // flame going down just before the bolt, so the shot does not wait for a second round trip.
-            if (insta) stop();
-            else fireCrossbow();
+            if (!insta) {
+                fireCrossbow();
+                return;
+            }
 
+            // A block that went down after the arrow's first tick is the one thing that can stop the bolt:
+            // give the blast its ticks and say whether the cart went with it.
+            if (lateShield) {
+                lateShield = false;
+                ticks = 0;
+                stage = Stage.SHIELD_CHECK;
+                return;
+            }
+
+            stop();
             return;
         }
 
@@ -550,10 +606,12 @@ public abstract class CartModule extends Module {
             }
 
             // Sent right after the crossbow packet, so it is normally in place for the blast, and checked
-            // against the arrow's path either way.
+            // against the arrow's path either way. When the arrow's own path leaves no cell free the block
+            // goes down on the next tick instead, and the run ends with it there.
             placeShield(target, fresh, motion, CartAim.CROSSBOW_SPEED);
 
-            stop();
+            if (pendingShield == null) stop();
+            else stage = Stage.SHIELD;
         };
 
         // A run that somehow misses its callback must not fire again next tick. waitShot() cleans it up.
@@ -562,6 +620,54 @@ public abstract class CartModule extends Module {
 
         if (rotate.get()) Rotations.rotate(aim.yaw(), aim.pitch(), ROTATION_PRIORITY, shot);
         else shot.run();
+    }
+
+    /**
+     * Places the shield that was waiting for the arrow's first tick, and gets the run moving again: the
+     * crossbow's run is over with the block, while the bow's still has a cart to confirm.
+     */
+    private void placePendingShield() {
+        ShieldRequest request = pendingShield;
+        pendingShield = null;
+
+        if (request == null) {
+            // Not reachable: the stage is only entered with a request waiting.
+        } else if (mc.isPaused()) {
+            // A pause means the tick after the shot never came, and a block placed now would sit in front of an
+            // arrow that has not moved yet, so the shield is dropped instead.
+            warnShield("No shield block placed: the game was paused before the block could go down.");
+        } else {
+            ShieldAttempt attempt = attemptShield(request.origin(), request.target(), request.aim(),
+                request.motion(), request.speed(), true);
+
+            lateShield = attempt.problem() == ShieldProblem.NONE;
+            reportShield(attempt, true);
+        }
+
+        if (insta) {
+            stage = Stage.WAIT_SETUP;
+        } else if (lateShield) {
+            // The block went down after the arrow's first tick, so the blast is still a few ticks out.
+            ticks = 0;
+            stage = Stage.SHIELD_CHECK;
+        } else {
+            stop();
+        }
+    }
+
+    /**
+     * Waits out the blast after a block that went down late, then says whether the cart went with it. A bolt
+     * that stopped on the block leaves the cart standing, which would otherwise end as a run that reported a
+     * shield and no explosion.
+     */
+    private void checkCart() {
+        if (ticks++ < SHIELD_CHECK_TICKS) return;
+
+        if (hasCart(spot.railPos())) {
+            warning("The cart is still standing, so the arrow probably stopped on the shield block.");
+        }
+
+        stop();
     }
 
     /**
@@ -777,9 +883,17 @@ public abstract class CartModule extends Module {
 
     /** Puts everything back, whether the run finished, failed or was cancelled. */
     private void cleanup() {
+        // A shield still waiting for its tick would otherwise vanish without a word, which is the one thing
+        // the reporting is here to stop.
+        if (pendingShield != null && Utils.canUpdate()) {
+            warnShield("No shield block placed: the run ended before the block could go down.");
+        }
+
         stage = Stage.IDLE;
         spot = null;
         shieldWarned = false;
+        pendingShield = null;
+        lateShield = false;
 
         // The bow is only released by vanilla while the use key is held, so a cancelled draw has to be
         // released here or the player stays slowed with the item in use.
@@ -864,35 +978,96 @@ public abstract class CartModule extends Module {
     }
 
     /**
-     * Fills the cell between us and the cart that cuts the most of the blast's sight rays, in the same tick as
-     * the shot so the block is in the world before the arrow lands. Skipped when no cell can take a block
-     * without touching the arrow: a block in the shot's way would stop the arrow and the cart would never
-     * explode.
+     * Puts a block between us and the blast, and says what happened.
+     *
+     * <p>The first attempt is in the shot tick, which is the only chance for a cart the arrow reaches on its
+     * first tick. The arrow normally crosses the cells next to us on that tick, though, so when no cell is
+     * left free the block goes down on the next tick instead: the arrow is past those cells then, and a cart
+     * further than one tick away still explodes after the block is in the world.
      */
     private void placeShield(CartSpot target, CartAim.Aim aim, Vec3 motion, double speed) {
         if (!shield.get() || loadout == null) return;
 
-        FindItemResult blocks = findShield();
-        if (blocks == null) {
-            warnShield("No shield block placed: the block is no longer in your inventory.");
+        // The flight is the shot's own: the retry reuses this origin, so a player who moved does not shift it.
+        Vec3 origin = arrowOrigin();
+
+        ShieldAttempt attempt = attemptShield(origin, target, aim, motion, speed, false);
+        if (attempt.problem() == ShieldProblem.NONE) {
+            reportShield(attempt, false);
             return;
         }
+
+        // Only a blocked cell is worth a second try: a missing block or a refused placement stays that way.
+        // A hit that is at least two ticks out leaves a tick after the arrow's first one to place the block,
+        // which is still before the blast.
+        if (attempt.problem() == ShieldProblem.NO_CELL && attempt.ticks() >= 2) {
+            pendingShield = new ShieldRequest(target, aim, motion, speed, origin);
+            return;
+        }
+
+        reportShield(attempt, false);
+    }
+
+    /**
+     * One shield placement, or the step that stopped it.
+     *
+     * <p>With {@code afterArrow} the arrow has already flown its first tick, so only the rest of its path can
+     * catch the block; the cells it crossed on that first tick are free again.
+     */
+    private ShieldAttempt attemptShield(Vec3 origin, CartSpot target, CartAim.Aim aim, Vec3 motion, double speed, boolean afterArrow) {
+        FindItemResult blocks = findShield();
+        if (blocks == null) return ShieldAttempt.failed(ShieldProblem.NO_BLOCK, 0);
 
         ItemStack stack = stackIn(blocks);
-        if (!(stack.getItem() instanceof BlockItem item)) return;
+        if (!(stack.getItem() instanceof BlockItem item)) return ShieldAttempt.failed(ShieldProblem.NOT_PLACED, 0);
 
-        List<Vec3> flight = CartAim.flightPath(arrowOrigin(), target.cartBox(), speed, motion, aim);
-        CartShield.Spot spotToFill = CartShield.find(target, flight, item.getBlock().defaultBlockState());
-        if (spotToFill == null) {
-            warning("No shield block placed: no cell was usable.");
-            return;
+        List<Vec3> flight = CartAim.flightPath(origin, target.cartBox(), speed, motion, aim);
+        int ticks = flight.size() - 1;
+
+        if (afterArrow) {
+            // A flight that ends on its first tick has one segment, and a single point would leave nothing to
+            // check at all: the retry needs a flight that is still going after the tick that just passed.
+            if (ticks < 2) return ShieldAttempt.failed(ShieldProblem.NO_CELL, ticks);
+            flight = flight.subList(1, flight.size());
         }
+
+        CartShield.Spot spotToFill = CartShield.find(target, flight, item.getBlock().defaultBlockState());
+        if (spotToFill == null) return ShieldAttempt.failed(ShieldProblem.NO_CELL, ticks);
 
         // Look at the face being clicked, so the placement goes out with the view it belongs to.
         rotateNow(Rotations.getYaw(spotToFill.hitVec()), Rotations.getPitch(spotToFill.hitVec()));
-        CartPlacer.placeBlock(spotToFill, blocks, swapBack.get());
+        if (!CartPlacer.placeBlock(spotToFill, blocks, swapBack.get())) {
+            return ShieldAttempt.failed(ShieldProblem.NOT_PLACED, ticks);
+        }
 
         if (swapBack.get()) InvUtils.swapBack();
+
+        // The click is only a request: a cell the game refused, an occupied cell or a support that changed
+        // since the pick shows up here rather than as a shield that is not there.
+        BlockPos cell = spotToFill.cell();
+        if (!mc.level.getBlockState(cell).is(item.getBlock())) {
+            return new ShieldAttempt(ShieldProblem.NOT_ACCEPTED, cell, 0, 0, ticks);
+        }
+
+        return ShieldAttempt.placed(cell, spotToFill.rays(), CartShield.sightRays(mc.player.getBoundingBox()), ticks);
+    }
+
+    /** Says what a shield attempt did, so a shield that is not there never fails silently. */
+    private void reportShield(ShieldAttempt attempt, boolean afterArrow) {
+        switch (attempt.problem()) {
+            case NONE -> info(String.format(
+                "Shield block placed at %s%s: it cuts %d of the %d sight rays from the blast, which usually takes the block with it.",
+                attempt.cell().toShortString(), afterArrow ? " a tick behind the arrow" : "",
+                attempt.rays(), attempt.of()
+            ));
+            case NO_BLOCK -> warnShield("No shield block placed: you have no block it may use.");
+            case NO_CELL -> warnShield(afterArrow
+                ? "No shield block placed: the arrow crosses every cell next to you that would shield you."
+                : "No shield block placed: the cart is too close, so the arrow crosses every cell next to you that would shield you and hits before a block could go down behind it.");
+            case NOT_PLACED -> warnShield("No shield block placed: the block could not be placed.");
+            case NOT_ACCEPTED -> warnShield("No shield block placed: the game did not accept the block at "
+                + attempt.cell().toShortString() + ".");
+        }
     }
 
     /**

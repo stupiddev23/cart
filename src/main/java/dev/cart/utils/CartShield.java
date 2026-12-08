@@ -22,11 +22,12 @@ import static meteordevelopment.meteorclient.MeteorClient.mc;
  * to the player cuts every ray that crosses it, so the cell worth filling is the one that cuts the most of
  * those rays - not simply the cell on the straight line to the cart, which is where the arrow itself flies.
  *
- * <p>The block is meant to go down in the same tick as the shot: the cart explodes on the arrow's hit tick,
- * so a block placed a tick later would usually miss the blast. That only works while the arrow's own path
- * stays clear, because a block in its way stops the arrow and the cart never explodes. Every candidate is
- * therefore checked against the simulated arrow path with a small clearance for the position the server
- * sees, and any cell that could catch the shot is refused.
+ * <p>A block in the arrow's way would stop the arrow and the cart would never explode, so every candidate is
+ * checked against the arrow's path with a small clearance for the position the server sees. The arrow
+ * crosses the cells next to the player on its first tick, which leaves them free only from the second tick
+ * on: the block goes down in the shot tick when a cell is clear then, and one tick later otherwise, which is
+ * still before the arrow's next movement reaches the cart. A cart the arrow reaches on its first tick cannot
+ * be shielded at all, because there is no tick between the shot and the blast.
  */
 public final class CartShield {
     /**
@@ -41,8 +42,13 @@ public final class CartShield {
         Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST, Direction.DOWN
     };
 
-    /** The face of the block the new block is clicked against. */
-    public record Spot(BlockPos supportPos, Direction face) {
+    /** The face of the block the new block is clicked against, and how much of the blast it cuts. */
+    public record Spot(BlockPos supportPos, Direction face, int rays) {
+        /** The cell the new block fills. */
+        public BlockPos cell() {
+            return supportPos.relative(face);
+        }
+
         public Vec3 hitVec() {
             return Vec3.atCenterOf(supportPos).add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
         }
@@ -125,7 +131,12 @@ public final class CartShield {
         Direction face = supportFace(choice.pos());
         if (face == null) return null;
 
-        return new Spot(choice.pos().relative(face.getOpposite()), face);
+        return new Spot(choice.pos().relative(face.getOpposite()), face, choice.rays());
+    }
+
+    /** How many sight rays the blast casts at a player with this hitbox. */
+    public static int sightRays(AABB playerBox) {
+        return samples(playerBox).size();
     }
 
     /**
