@@ -8,12 +8,11 @@ import meteordevelopment.meteorclient.utils.misc.input.KeyAction;
 import meteordevelopment.orbit.EventHandler;
 
 /**
- * Drives the cart modules whether or not they are enabled.
+ * Drives the cart modules' action keys and sequence tick.
  *
- * <p>A module only listens to events while it is active, but the action bind has to work with the module
- * off, so the key handling and the sequence tick live in this listener, subscribed once for the session by
- * {@code CartAddon}. Meteor unsubscribes active modules when a world is left; this listener is not a module,
- * so the action bind survives that.
+ * <p>The action itself only runs while its module is on, but the key handling and the sequence tick live in
+ * this listener, subscribed once for the session by {@code CartAddon}. Meteor unsubscribes modules when a
+ * world is left, and this listener still sees the leave, so nothing stays released or swapped.
  */
 public final class CartKeys {
     private final CartModule[] modules;

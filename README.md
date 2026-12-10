@@ -28,16 +28,24 @@ The jar lands in `build/libs/cart-<version>.jar`, named after `mod-version` in t
 
 ## Bind a key
 
-Meteor's GUI is opened with **Right Shift** by default.
+Meteor's GUI is opened with **Right Shift** by default. The module is the switch: while it is on, the action
+key runs one cart per press, and while it is off the action key does nothing.
 
 1. Open the GUI and go to **Modules**, then the **Cart** category.
-2. Click **Insta Cart** (or **Crossbow Cart**), find **action-bind** in its settings and press the key you want.
-3. Close the GUI. That bind is the action: it runs the whole sequence straight away and does not turn the
-   module on. The module's own **Bind** widget is left free; if you bind it, it still works as a one-shot
-   toggle.
+2. Click **Insta Cart** (or **Crossbow Cart**) to switch it on. It does not place anything yet.
+3. Find **action-bind** in its settings and press the key you want, or keep the default: **G** for Insta Cart,
+   **H** for Crossbow Cart.
+4. Close the GUI and press the action key. Each press runs one cart, and the module stays on afterwards.
+5. Switch the module off to stop using it: the action key then does nothing, and a cart that is still running
+   is cancelled.
+
+To switch a module from the keyboard, put a key in its **Bind** widget (the one at the top of its settings).
+That key only turns the module on and off; it does not place a cart, so keep it on a different key from
+`action-bind`. If both use the same key, the module says so in chat, because Meteor gives the key to the
+module Bind first and the cart would never fire.
 
 Both modules ship with an action bind: **G** for Insta Cart and **H** for Crossbow Cart. A config from an older
-version is migrated when it loads - the old toggle bind on that key is dropped, so the key only fires the cart.
+version is migrated when it loads - an old toggle bind on that key is dropped, so the key only fires the cart.
 
 ## What you need in your inventory
 
@@ -81,7 +89,7 @@ Rotations are sent to the server only (`rotate` on by default) and your player's
 
 | Setting | Default | What it does |
 |---|---|---|
-| `action-bind` | G / H | Runs the cart sequence immediately, without turning the module on |
+| `action-bind` | G / H | Runs one cart per press while the module is on, and does nothing while it is off |
 | `rotate` | on | Server-side rotate towards the spot and the shot |
 | `swap-back` | on | Restore your selected hotbar slot after each item use (stacks moved in from your inventory are always put back when the run ends) |
 | `place-range` | 4.5 | Max distance from your eyes to the rail cell, measured to the block rather than its centre; never less than your placement reach (your block reach plus one block), so Meteor's **Reach** extends it past this value |

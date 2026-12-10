@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.7.2
+
+- **The action bind only works while the module is on.** The module is the switch now: switch it on to arm the
+  action key, and switch it off to disable it. Before, the action key ran a cart even with the module off, so a
+  stray press could place a cart you did not want. Switching the module on no longer places a cart by itself:
+  press the action key once per cart, and the module stays on after a run so the key is ready again. A run that
+  is in progress when the module is switched off is cancelled. The module's own **Bind** widget now only
+  switches the module on and off; keep it on a different key from `action-bind`.
+
 ## 1.7.1
 
 - **The shield now goes down after the arrow has passed when it cannot go down before it.** The arrow crosses the

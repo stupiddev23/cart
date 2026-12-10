@@ -27,7 +27,8 @@ public class CartAddon extends MeteorAddon {
         Modules.get().add(insta);
         Modules.get().add(crossbow);
 
-        // The action bind has to work while the modules are off, and modules only listen while active.
+        // The action keys and the sequence tick live in one listener subscribed for the session, so a run is
+        // cleaned up even when its module is switched off or the world is left.
         MeteorClient.EVENT_BUS.subscribe(new CartKeys(insta, crossbow));
     }
 

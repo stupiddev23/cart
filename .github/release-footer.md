@@ -13,8 +13,9 @@
 
 ## Bind a key
 
-Meteor's GUI is opened with **Right Shift** by default. Both modules come bound: **G** for Insta Cart and **H**
-for Crossbow Cart. Change either with its **Bind** widget. A module is one-shot: press the bind, it runs the
-whole sequence, then switches itself off.
+Meteor's GUI is opened with **Right Shift** by default. Switch **Insta Cart** or **Crossbow Cart** on, then
+press its action key - **G** for Insta Cart, **H** for Crossbow Cart. Each press runs one cart, and the module
+stays on for the next one. Switch the module off and the action key does nothing. To switch a module from the
+keyboard, give its **Bind** widget a key of its own: that key only turns the module on and off.
 
 Settings, how it works and limits: see the [README](https://github.com/stupiddev23/cart#readme).

@@ -53,7 +53,10 @@ import java.util.List;
 import java.util.function.Predicate;
 
 /**
- * Shared one-shot cart sequence.
+ * Shared cart sequence, fired by the action bind.
+ *
+ * <p>The module is the arm switch: while it is on, each press of the action bind runs one cart, and while it
+ * is off the key does nothing. Turning the module on does not place anything by itself.
  *
  * <p>A human cart is two hotbar switches, two clicks and a reaction after the shot. This works the spot and
  * the aim out before any packet is sent and does both placements in the tick the bow is released, so the
@@ -232,8 +235,8 @@ public abstract class CartModule extends Module {
     private boolean shieldWarned;
     private ShieldRequest pendingShield;
     private boolean lateShield;
-    private boolean fromAction;
     private Vec3 lastPos;
+    private int bindClashTick = -100;
 
     protected CartModule(Category category, String name, String description, boolean insta, int defaultKey) {
         super(category, name, description);
@@ -243,15 +246,10 @@ public abstract class CartModule extends Module {
 
         actionBind = sgGeneral.add(new KeybindSetting.Builder()
             .name("action-bind")
-            .description("Runs the cart sequence immediately, without turning the module on. The module's own bind is left free.")
+            .description("Runs one cart while the module is on, and does nothing while it is off. Keep it on a different key from the module's own Bind, which only switches the module on and off.")
             .defaultValue(Keybind.fromKey(defaultKey))
             .build()
         );
-    }
-
-    @Override
-    public void onActivate() {
-        begin(false);
     }
 
     @Override
@@ -288,21 +286,47 @@ public abstract class CartModule extends Module {
         cleanup();
     }
 
-    /** Called by {@link CartKeys} when a key is pressed, so the action also works with the module off. */
+    /** Called by {@link CartKeys} when a key is pressed. Only a module that is on runs a cart. */
     void onActionKey(KeyEvent input) {
-        if (canRunAction() && actionBind.get().matches(input)) begin(true);
+        if (keybind.matches(input)) {
+            if (actionBind.get().matches(input)) warnBindClash();
+            return;
+        }
+
+        if (canRunAction() && actionBind.get().matches(input)) begin();
     }
 
     /** Called by {@link CartKeys} when a mouse button is pressed. */
     void onActionClick(MouseButtonInfo input) {
-        if (canRunAction() && actionBind.get().matches(input)) begin(true);
+        if (keybind.matches(input)) {
+            if (actionBind.get().matches(input)) warnBindClash();
+            return;
+        }
+
+        if (canRunAction() && actionBind.get().matches(input)) begin();
     }
 
+    /**
+     * Says why a key that is both the module's Bind and the action bind never fires a cart. Meteor handles the
+     * module Bind first and switches the module with it, so without this the key would look broken.
+     */
+    private void warnBindClash() {
+        if (mc.player == null || mc.player.tickCount - bindClashTick < 40) return;
+
+        bindClashTick = mc.player.tickCount;
+        warning("The module Bind and action-bind are both " + actionBind.get()
+            + ", so the key only switches the module on and off. Change one: the action bind fires carts while the module is on.");
+    }
+
+    /**
+     * The action is armed only while the module is on, and a run is never restarted on top of itself. A key
+     * that is also the module's own Bind is left to Meteor, which switches the module with it.
+     */
     private boolean canRunAction() {
-        return mc.player != null && mc.gui.screen() == null;
+        return isActive() && stage == Stage.IDLE && mc.player != null && mc.gui.screen() == null;
     }
 
-    /** Called by {@link CartKeys} every tick, whether or not the module is enabled. */
+    /** Called by {@link CartKeys} every tick. */
     protected void tick() {
         if (!Utils.canUpdate() || mc.player == null || mc.level == null) {
             if (stage != Stage.IDLE) cleanup();
@@ -329,13 +353,6 @@ public abstract class CartModule extends Module {
     //region Sequence
 
     private void prepare() {
-        // Meteor re-activates modules that were saved as active when a world is joined, which must never
-        // fire a cart by itself. A key press in that window is deliberate, so only it gets through.
-        if (!fromAction && mc.player.tickCount < 20) {
-            stop();
-            return;
-        }
-
         if (mc.gui.screen() != null) {
             fail("Close the current screen first.");
             return;
@@ -405,6 +422,9 @@ public abstract class CartModule extends Module {
         CartAim.Aim aim = aimAt(target, CartAim.BOW_SPEED, shotMotion(false));
 
         Runnable action = () -> {
+            // The module can be switched off between queueing this callback and its run late in the tick.
+            if (loadout == null) return;
+
             // The queued rotation was solved from the previous tick's movement. A landing or a jump start
             // changes the movement the server puts on the arrow, so solve again here and send this one.
             Vec3 motion = releaseMotion();
@@ -590,6 +610,9 @@ public abstract class CartModule extends Module {
         CartAim.Aim aim = aimAt(target, CartAim.CROSSBOW_SPEED, shotMotion(false));
 
         Runnable shot = () -> {
+            // A switch-off after the callback was queued cancels the run and clears the loadout.
+            if (loadout == null) return;
+
             // Same reason as the bow: the movement after the rotation can change on a landing or a jump.
             Vec3 motion = releaseMotion();
             CartAim.Aim fresh = aimAt(target, CartAim.CROSSBOW_SPEED, motion);
@@ -855,10 +878,9 @@ public abstract class CartModule extends Module {
         warning(message);
     }
 
+    /** Ends the run. The module stays on, so the action bind is ready for the next cart. */
     private void stop() {
         cleanup();
-
-        if (isActive()) toggle();
     }
 
     /** Called by {@link CartKeys} when the world is left, so nothing stays released or swapped. */
@@ -866,19 +888,14 @@ public abstract class CartModule extends Module {
         cleanup();
     }
 
-    /**
-     * A run that starts from the action bind, or from the module being turned on.
-     *
-     * @param fromAction whether a key or button press started it, rather than the module being activated
-     */
-    private void begin(boolean fromAction) {
+    /** Starts one cart from the action bind. */
+    private void begin() {
         cleanup();
 
         stage = Stage.PREPARE;
         ticks = 0;
         cartAttempts = 0;
         loadout = new CartLoadout();
-        this.fromAction = fromAction;
     }
 
     /** Puts everything back, whether the run finished, failed or was cancelled. */
