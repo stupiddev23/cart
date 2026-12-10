@@ -31,6 +31,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
@@ -137,6 +138,13 @@ public abstract class CartModule extends Module {
     private final Setting<Boolean> swapBack = sgGeneral.add(new BoolSetting.Builder()
         .name("swap-back")
         .description("Restores your selected hotbar slot after every item use. Stacks moved in from your inventory are always put back when the sequence ends.")
+        .defaultValue(true)
+        .build()
+    );
+
+    private final Setting<Boolean> chatLog = sgGeneral.add(new BoolSetting.Builder()
+        .name("chat-log")
+        .description("Shows this module's messages in chat: placements, the reason a run stopped, the toggled line and the bind-clash warning. Turn it off to keep chat quiet; the module still runs.")
         .defaultValue(true)
         .build()
     );
@@ -279,6 +287,36 @@ public abstract class CartModule extends Module {
         if (tag != null) tag.putBoolean("shield-mode-set", true);
 
         return tag;
+    }
+
+    /**
+     * The module's chat lines, behind the chat-log setting. Only the line is dropped: a run with chat-log off
+     * still places carts, stops for the same reasons and stays armed the same way.
+     */
+    @Override
+    public void info(String message, Object... args) {
+        if (chatLog.get()) super.info(message, args);
+    }
+
+    @Override
+    public void info(Component message) {
+        if (chatLog.get()) super.info(message);
+    }
+
+    @Override
+    public void warning(String message, Object... args) {
+        if (chatLog.get()) super.warning(message, args);
+    }
+
+    @Override
+    public void error(String message, Object... args) {
+        if (chatLog.get()) super.error(message, args);
+    }
+
+    /** Meteor's own "Toggled" line, so chat-log off keeps the whole module quiet, not just its runs. */
+    @Override
+    public void sendToggledMsg() {
+        if (chatLog.get()) super.sendToggledMsg();
     }
 
     @Override

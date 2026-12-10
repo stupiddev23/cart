@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8.0
+
+- **New `chat-log` setting on both modules.** With it on (the default) a run says what it did in chat: a placed
+  shield block and the rays it covers, the reason a run stopped, and the warning about a key that is both the
+  module Bind and `action-bind`. With it off the module sends nothing to chat, including the warning and Meteor's
+  own "Toggled" line for the module; carts are placed and stopped the same way, so the only difference is the
+  chat line. Each module has its own setting, and a config from an older version opens with it on.
+
 ## 1.7.2
 
 - **The action bind only works while the module is on.** The module is the switch now: switch it on to arm the
